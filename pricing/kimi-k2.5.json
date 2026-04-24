@@ -23,7 +23,7 @@
   "pricing": {
     "currency": "USD",
     "billingUnit": "1M tokens",
-    "sourceType": "fireworks-official",
+    "sourceType": "moonshot-official",
     "status": "published",
     "inputPer1mTokens": 0.6,
     "cachedInputPer1mTokens": 0.1,
@@ -51,10 +51,10 @@
   },
   "sources": {
     "capabilities": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#moonshot-ai-models-sold-directly-by-azure",
-    "pricing": "https://fireworks.ai/pricing"
+    "pricing": "https://platform.kimi.com/docs/pricing/chat-k25"
   },
   "notes": [
-    "这里参考 Fireworks 公布的 Kimi K2.5 Serverless 单价回填。",
-    "Fireworks 对 Kimi K2.5 单独给出了 cached input 价格，因此这里不使用默认 50% 规则。"
+    "这里按仓库 pricing 目录统一的 USD 口径维护 Kimi K2.5 单价。",
+    "缓存命中、未命中输入和输出价格分别按 0.10 / 0.60 / 3.00 USD 每 1M tokens 回填，并同步换算到 1K tokens 字段。"
   ]
 }
