@@ -5,7 +5,14 @@
   "family": "claude-4",
   "modelVersion": "2026-05-28",
   "status": "preview",
+  "hostingModes": ["azure", "anthropic"],
+  "defaultHostingMode": "azure",
+  "interfacesByHostingMode": {
+    "azure": ["responses", "messages"],
+    "anthropic": ["messages"]
+  },
   "interfaces": [
+    "responses",
     "messages"
   ],
   "inputModalities": [
