@@ -149,7 +149,7 @@ test("only fresh selectable Copilot discoveries with exact or explicit Catalog I
   assert.deepEqual(calls[1].body, { profile: "vscode", credentialRef: "ref-a" });
 });
 
-test("Copilot discovery keeps a mapping enabled while an exposed model is bound to it", async ctx => {
+test("Copilot discovery unchecks a bound mapping with a warning and deletes bound models with the row", async ctx => {
   fakeApi(ctx, () => authorized);
   const copilot = newCopilotChannel("bound", "GitHub");
   copilot.auth.credentialRef = "ref-a";
@@ -157,9 +157,16 @@ test("Copilot discovery keeps a mapping enabled while an exposed model is bound 
   const { card, config } = await form([copilot], [{ id: "public-exact", canonicalModelId: "exact",
     selectedBinding: { channelId: "bound", sourceModelId: "exact" } }]);
   const fields = card(0);
-  fireEvent.click(await fields.findByRole("checkbox", { name: /exact · Exact/ }));
-  assert.ok(fields.getByText("channel.bindingInUse"));
-  assert.equal(config().upstreams[0].modelMappings[0].enabled, true);
+  const checkbox = await fields.findByRole("checkbox", { name: /exact · Exact/ });
+  fireEvent.click(checkbox);
+  assert.equal(config().upstreams[0].modelMappings[0].enabled, false);
+  assert.ok(fields.getByText("channel.bindingUnresolved"));
+  assert.ok(fields.getByText("public-exact"));
+  const confirm = ctx.mock.method(globalThis.window, "confirm", () => true);
+  fireEvent.click(within(checkbox.closest("tr")).getByRole("button", { name: "entity.delete" }));
+  assert.match(confirm.mock.calls[0].arguments[0], /^channel\.deleteCascade$/);
+  assert.deepEqual(config().upstreams[0].modelMappings, []);
+  assert.deepEqual(config().models, []);
 });
 
 test("Copilot login, scoped status and disconnect pass only an opaque credential reference into the draft", async ctx => {

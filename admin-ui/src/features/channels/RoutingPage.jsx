@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import toast from "react-hot-toast";
 import RoutingTab from "../../components/RoutingTab.jsx";
-import { ExposurePicker, channelCandidates } from "../../components/ChannelModels.jsx";
+import { ExposurePicker, channelCandidates, deleteModels, modelReferences } from "../../components/ChannelModels.jsx";
 import DataTable from "../../components/ui/DataTable.jsx";
 import Sheet from "../../components/ui/Sheet.jsx";
 import { useConfigDraft } from "../../lib/config-draft.jsx";
@@ -17,6 +17,7 @@ export default function RoutingPage(props) {
   const { config, loadedConfig, updateConfig, view, t, pricingLibrary = [] } = props;
   const { entityDrafts, setEntityDrafts } = useConfigDraft();
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const [masked, setMasked] = useState(true);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState(null);
@@ -65,11 +66,14 @@ export default function RoutingPage(props) {
   const clear = () => setEntityDrafts(prev => {
     const next = { ...prev }; delete next[cacheKey]; return next;
   });
-  const apply = () => {
-    if (Object.keys(cached?.mappingDrafts || {}).length) return setError(t("channel.pendingJson"));
-    if (cached && JSON.stringify(cached.base) !== JSON.stringify(config)) return setError(t("ui.entityConflict"));
+  const applyDraft = () => {
+    if (Object.keys(cached?.mappingDrafts || {}).length) { setError(t("channel.pendingJson")); return false; }
+    if (cached && JSON.stringify(cached.base) !== JSON.stringify(config)) { setError(t("ui.entityConflict")); return false; }
     const id = channels ? item.name : item.id;
-    if (!id?.trim() || snapshot[type].some((other, index) => index !== selectedIndex && (channels ? other.name : other.id) === id)) return setError(t("ui.identityRequired"));
+    if (!id?.trim() || snapshot[type].some((other, index) => index !== selectedIndex && (channels ? other.name : other.id) === id)) {
+      setError(t("ui.identityRequired"));
+      return false;
+    }
     if (cached) updateConfig(next => {
       for (const key of new Set([...Object.keys(cached.base), ...Object.keys(snapshot)])) {
         if (JSON.stringify(cached.base[key]) !== JSON.stringify(snapshot[key])) {
@@ -79,9 +83,15 @@ export default function RoutingPage(props) {
       }
     });
     clear();
-    query({ edit: "", tab: "" });
     setError("");
     toast(t("ui.appliedToDraft"));
+    return true;
+  };
+  const apply = () => { if (applyDraft()) query({ edit: "", tab: "" }); };
+  // The model editor reads the global draft, so channel edits are applied before the model opens.
+  const openModel = modelId => {
+    if (cached && !applyDraft()) return;
+    navigate(`/models?edit=${encodeURIComponent(modelId)}&tab=basic`);
   };
   const open = (item, section = channels ? "connection" : "basic") => { setError(""); query({ edit: identity(item), tab: section }); };
   const boundModels = channel => (config.models || []).filter(model => model.upstream === channel.name
@@ -91,11 +101,7 @@ export default function RoutingPage(props) {
     && [identity(item), item.displayName, item.name, item.provider, item.canonicalModelId].some(value => String(value || "").toLowerCase().includes(q.toLowerCase())));
   const references = row => channels
     ? boundModels(row).map(model => model.id)
-    : [
-      ...(config.apiKeys || []).filter(key => key.allowedModels?.includes(row.id)).map(key => `Key: ${key.id}`),
-      ...Object.entries(row.clientCompatibility || {}).filter(([, value]) => value).map(([client]) => client),
-      ...(config.media?.generation?.defaultModel === row.id ? ["media.generation.defaultModel"] : [])
-    ];
+    : modelReferences(config, row);
   const setStatus = (rows, status) => updateConfig(next => {
     const ids = new Set(rows.map(identity));
     next[type].forEach(item => { if (ids.has(identity(item))) item.status = status; });
@@ -133,10 +139,15 @@ export default function RoutingPage(props) {
       {channels ? <button className="ghost" onClick={() => open(row.original, "mappings")}>{t("ui.mappings")}</button> : <Link to="/diagnostics">{t("shell.page.diagnostics")}</Link>}
       <button className="ghost danger" onClick={() => {
         const refs = references(row.original);
-        if (refs.length) { setError(`${t("ui.references")}: ${refs.join(", ")}`); return; }
+        if (channels && refs.length) { setError(`${t("ui.references")}: ${refs.join(", ")}`); return; }
         const name = channels ? row.original.name : row.original.id;
-        if (window.prompt(t("ui.deleteConfirm", "Delete {name}?", { name })) !== name) return;
-        updateConfig(next => { next[type] = next[type].filter(item => identity(item) !== identity(row.original)); });
+        const message = channels ? t("ui.deleteConfirm", "Delete {name}?", { name })
+          : t(refs.length ? "ui.deleteModelConfirmRefs" : "ui.deleteModelConfirm", undefined, { name, references: refs.join(", ") });
+        if (window.prompt(message) !== name) return;
+        updateConfig(next => {
+          if (channels) next[type] = next[type].filter(item => identity(item) !== identity(row.original));
+          else deleteModels(next, new Set([row.original.id]), { pruneMappings: true });
+        });
       }}>{t("entity.delete")}</button>
     </div> }
   ];
@@ -199,7 +210,7 @@ export default function RoutingPage(props) {
         <p>{t("ui.mappingWorkflow")}</p>
         {boundModels(item).length ? <div className="channel-model-links">
           <span>{t("shell.page.models")}:</span>
-          {boundModels(item).map(model => <Link key={model.id} to={`/models?edit=${encodeURIComponent(model.id)}&tab=basic`}>{model.id}</Link>)}
+          {boundModels(item).map(model => <button type="button" key={model.id} className="table-link" onClick={() => openModel(model.id)}>{model.id}</button>)}
         </div> : null}
         <Link to="/models">{t("ui.manageExposure")}</Link>
       </section> : null}
@@ -208,7 +219,7 @@ export default function RoutingPage(props) {
         update={mutate => update(next => mutate(next[type][selectedIndex]))} /> : null}
       <div hidden={!["connection", "mappings", "basic"].includes(tab)}>
       {item ? <RoutingTab {...props} config={snapshot} updateConfig={update}
-        evidence={channels ? undefined : discovery.evidence}
+        evidence={channels ? undefined : discovery.evidence} onOpenModel={channels ? openModel : undefined}
         editor={{ type, index: selectedIndex, section: tab }} capabilityView={cached ? preview?.config === snapshot ? preview.value : null : props.capabilityView}
         capabilityPreview={Boolean(cached) || props.capabilityPreview}
         mappingDrafts={cached?.mappingDrafts || {}} setMappingDrafts={updater => setEntityDrafts(prev => {

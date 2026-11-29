@@ -116,6 +116,9 @@
 .channel-model-guide p { margin: 0 0 8px; }
 .channel-model-guide a { color: var(--primary); }
 .channel-model-links { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 8px; }
+.binding-warning { padding: 8px 12px; margin-block: 8px 12px; border-left: 3px solid var(--warning); border-radius: 4px; background: color-mix(in srgb, var(--warning), transparent 92%); line-height: 1.6; }
+.binding-warning p { margin: 0; }
+.binding-warning p + p { margin-top: 4px; }
 .mapping-editor, .copilot-setup { border: 0; padding: 0; margin: 0; }
 .mapping-editor > legend, .copilot-setup > legend { font-weight: 500; padding: 0; margin-bottom: 8px; }
 .mapping-editor > p { color: var(--muted); line-height: 1.6; margin-block: 8px 12px; }

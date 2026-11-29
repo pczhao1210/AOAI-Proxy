@@ -63,7 +63,7 @@ function syncModelUpstreams(next, modelIndex, previousUpstream) {
 export default function RoutingTab({
   editor, evidence,
   config, loadedConfig, copilotOperations, pricingLibrary, capabilityView, capabilitiesLoading, capabilitiesError, capabilityPreview, capabilityFallbackModels = [],
-  updateConfig, addUpstream, addModel, addBlankModel, mappingDrafts = {}, setMappingDrafts, onEditKey, t
+  updateConfig, addUpstream, addModel, addBlankModel, mappingDrafts = {}, setMappingDrafts, onEditKey, onOpenModel, t
 }) {
   const [search, setSearch] = useState("");
   const [copilotEvidence, setCopilotEvidence] = useState(new Map());
@@ -235,9 +235,9 @@ export default function RoutingTab({
                     saved={loadedConfig?.upstreams?.find(up => item.channelId === up.channelId)}
                     referenced={[...new Set([...models, ...(loadedConfig?.models || [])]
                       .filter(m => m.selectedBinding?.channelId === item.channelId).map(m => m.id))]}
-                    models={models} updateConfig={updateConfig} onEvidence={onEvidence} t={t} /> :
+                    config={config} models={models} updateConfig={updateConfig} onEvidence={onEvidence} onOpenModel={onOpenModel} t={t} /> :
                     <MappingEditor up={item} saved={loadedConfig?.upstreams?.find(up => item.channelId === up.channelId)}
-                      index={index} config={config} capabilityView={capabilityView}
+                      index={index} config={config} capabilityView={capabilityView} onOpenModel={onOpenModel}
                       definitions={mappingDefinitions} updateConfig={updateConfig} drafts={mappingDrafts} setDrafts={setMappingDrafts} t={t} />}
                   </div>
                 </EntityCard>

@@ -1,5 +1,5 @@
-import { useId, useState } from "react";
-import { bindingsBrokenBy, deploymentFields, hasHarnessRouteConfirmation, sameBinding, unresolvedBindings, validateMappingRows } from "../../../src/channel-bindings.js";
+import { Fragment, useId, useState } from "react";
+import { deploymentFields, hasHarnessRouteConfirmation, sameBinding, unresolvedBindings, validateMappingRows } from "../../../src/channel-bindings.js";
 import { Field } from "./ui.jsx";
 import { newChannelId, parseList } from "../utils.js";
 import { copilotIdentity, isCopilotChannel, matchesDiscoveredRoutes } from "../copilot.js";
@@ -33,31 +33,76 @@ export function migrateChannel(config, index, channelId, capabilityView) {
   Object.assign(up, { channelId, modelMappings: [...mappings.values()] });
 }
 
-export function bindingInUseMessage(models, t) {
-  return t("channel.bindingInUse", undefined, { models: models.map(model => model.id).join(", ") });
+export function modelReferences(config, model) {
+  return [
+    ...(config.apiKeys || []).filter(key => key.allowedModels?.includes(model.id)).map(key => `Key: ${key.id}`),
+    ...Object.entries(model.clientCompatibility || {}).filter(([, value]) => value).map(([client]) => client),
+    ...(config.media?.generation?.defaultModel === model.id ? ["media.generation.defaultModel"] : [])
+  ];
 }
 
-function ChannelModelList({ up, models, definitions, updateRows, blocked, t }) {
+// Removes public models with their Key, Harness and default-model references. A Key list emptied here
+// stays restricted ("selected"), because an empty legacy list would otherwise allow every model.
+export function deleteModels(config, ids, { pruneMappings = false } = {}) {
+  if (!ids.size) return;
+  const removed = (config.models || []).filter(model => ids.has(model.id));
+  config.models = (config.models || []).filter(model => !ids.has(model.id));
+  for (const key of config.apiKeys || []) {
+    if (!key.allowedModels?.some(id => ids.has(id))) continue;
+    key.modelAccessMode = "selected";
+    key.allowedModels = key.allowedModels.filter(id => !ids.has(id));
+  }
+  if (ids.has(config.media?.generation?.defaultModel)) config.media.generation.defaultModel = "";
+  if (!pruneMappings) return;
+  for (const { selectedBinding: ref } of removed) {
+    if (!ref || config.models.some(model => sameBinding(model.selectedBinding, ref))) continue;
+    const up = (config.upstreams || []).find(item => item.channelId === ref.channelId);
+    if (Array.isArray(up?.modelMappings)) up.modelMappings = up.modelMappings.filter(row => row?.sourceModelId !== ref.sourceModelId);
+  }
+}
+
+export function modelsBoundTo(models, channelId, sources) {
+  return models.filter(model => model.selectedBinding?.channelId === channelId && sources.includes(model.selectedBinding.sourceModelId));
+}
+
+export function confirmModelDeletion(config, models, t) {
+  if (!models.length) return true;
+  const references = models.flatMap(model => modelReferences(config, model).map(reference => `${model.id}: ${reference}`));
+  return window.confirm(t(references.length ? "channel.deleteCascadeRefs" : "channel.deleteCascade", undefined, {
+    models: models.map(model => model.id).join(", "), references: references.join(", ")
+  }));
+}
+
+export function UnresolvedBindings({ models, channelId, rows, onOpenModel, t }) {
+  const unresolved = unresolvedBindings(models, channelId, rows);
+  if (!unresolved.length) return null;
+  return <div role="alert" className="binding-warning">
+    <p><span>{t("channel.bindingUnresolved")}</span>{" "}
+      {unresolved.map((model, i) => <Fragment key={model.id}>{i ? ", " : null}{onOpenModel
+        ? <button type="button" className="table-link" onClick={() => onOpenModel(model.id)}>{model.id}</button>
+        : <code>{model.id}</code>}</Fragment>)}</p>
+    <p className="muted">{t(onOpenModel ? "channel.bindingUnresolvedLinkHint" : "channel.bindingUnresolvedHint")}</p>
+  </div>;
+}
+
+function ChannelModelList({ up, definitions, commitRows, blocked, t }) {
   const optionsId = useId();
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const rows = up.modelMappings;
   const catalogIds = new Set(definitions.map(card => card.id));
   const activeIds = [...new Set(rows.filter(row => row.enabled).map(row => row.canonicalModelId))];
-  const change = mutate => {
+  const change = (mutate, removedSources) => {
     const next = structuredClone(rows);
     try {
       mutate(next);
       validateMappingRows(next, "modelMappings", catalogIds);
-      const broken = bindingsBrokenBy(models, up.channelId, rows, next);
-      if (broken.length) throw new Error(bindingInUseMessage(broken, t));
-      updateRows(next);
-      setError("");
-      return true;
     } catch (failure) {
       setError(failure.message);
       return false;
     }
+    setError("");
+    return commitRows(next, removedSources);
   };
   return <section className="channel-model-list" aria-label={t("channel.modelIds")}>
     <h3>{t("channel.modelIds")}</h3>
@@ -66,7 +111,7 @@ function ChannelModelList({ up, models, definitions, updateRows, blocked, t }) {
       {id}<button type="button" aria-label={`${t("entity.delete")} ${id}`} disabled={blocked}
         onClick={() => change(next => {
           next.forEach(row => { if (row.canonicalModelId === id) row.enabled = false; });
-        })}>×</button>
+        }, rows.filter(row => row.canonicalModelId === id).map(row => row.sourceModelId))}>×</button>
     </span>) : <span className="muted">{t("channel.noModelIds")}</span>}</div>
     <div className="table-toolbar">
       <input list={optionsId} aria-label={t("channel.modelIds")} value={text} disabled={blocked}
@@ -92,9 +137,8 @@ function ChannelModelList({ up, models, definitions, updateRows, blocked, t }) {
   </section>;
 }
 
-export function MappingEditor({ up, saved, index, config, capabilityView, definitions, updateConfig, drafts, setDrafts, t }) {
+export function MappingEditor({ up, saved, index, config, capabilityView, definitions, updateConfig, drafts, setDrafts, onOpenModel, t }) {
   const [migrationError, setMigrationError] = useState("");
-  const [rowError, setRowError] = useState("");
   const [migrationId] = useState(newChannelId);
   const optionsId = useId();
   const id = up.channelId;
@@ -103,13 +147,25 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
   const models = config.models || [];
   const tableEditable = Array.isArray(rows) && rows.every(row => row && typeof row === "object" && !Array.isArray(row));
   const ids = new Set(definitions.map(card => card.id));
-  // Published bindings must change through the model's binding selector, which also resets Harness confirmation.
+  // Deleting rows also deletes the public models bound to them; other edits apply and flag broken bindings.
+  const commitRows = (next, removedSources = []) => {
+    const doomed = modelsBoundTo(models, id, removedSources);
+    if (!confirmModelDeletion(config, doomed, t)) return false;
+    updateConfig(draftConfig => {
+      draftConfig.upstreams[index].modelMappings = next;
+      deleteModels(draftConfig, new Set(doomed.map(model => model.id)));
+    });
+    return true;
+  };
   const writeRows = change => {
     const next = structuredClone(rows);
     change(next);
-    const broken = bindingsBrokenBy(models, id, rows, next);
-    setRowError(broken.length ? bindingInUseMessage(broken, t) : "");
-    if (!broken.length) updateConfig(draftConfig => { draftConfig.upstreams[index].modelMappings = next; });
+    commitRows(next);
+  };
+  const deleteRow = i => {
+    const next = rows.filter((_, position) => position !== i);
+    const source = rows[i].sourceModelId;
+    commitRows(next, next.some(row => row.sourceModelId === source) ? [] : [source]);
   };
   const clearDraft = () => setDrafts(previous => {
     const next = { ...previous };
@@ -130,11 +186,17 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
     if (migrated) return <>
       <p className="muted">{t("channel.legacyEditHint")}</p>
       <MappingEditor up={migrated.upstreams[index]} index={index} config={migrated} capabilityView={capabilityView}
-        definitions={definitions} drafts={drafts} setDrafts={setDrafts} t={t}
+        definitions={definitions} drafts={drafts} setDrafts={setDrafts} onOpenModel={onOpenModel} t={t}
         updateConfig={mutate => {
           const next = structuredClone(migrated);
           mutate(next);
-          updateConfig(draft => { draft.models = next.models; draft.upstreams[index] = next.upstreams[index]; });
+          updateConfig(draft => {
+            draft.models = next.models;
+            draft.upstreams[index] = next.upstreams[index];
+            for (const key of ["apiKeys", "media"]) {
+              if (JSON.stringify(next[key]) !== JSON.stringify(migrated[key])) draft[key] = next[key];
+            }
+          });
         }} />
     </>;
   }
@@ -167,17 +229,13 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
   try {
     parsed = draft ? JSON.parse(draft.text) : rows;
     validateMappingRows(parsed, "modelMappings", ids);
-    const broken = draft ? bindingsBrokenBy(models, id, rows, parsed) : [];
-    if (broken.length) issue = bindingInUseMessage(broken, t);
-    else if (draft && draft.base !== JSON.stringify(rows)) issue = t("channel.stale");
+    if (draft && draft.base !== JSON.stringify(rows)) issue = t("channel.stale");
   } catch (error) { issue = error.message; }
-  const unresolved = unresolvedBindings(models, id, rows);
   return <div>
-    {tableEditable ? <ChannelModelList up={up} models={config.models || []} definitions={definitions} blocked={Boolean(draft)}
-      updateRows={rows => updateConfig(next => { next.upstreams[index].modelMappings = rows; })} t={t} /> : null}
+    {tableEditable ? <ChannelModelList up={up} definitions={definitions} blocked={Boolean(draft)} commitRows={commitRows} t={t} /> : null}
     <fieldset className="mapping-editor"><legend>{t("channel.mappings")}</legend>
     <p>{t("channel.mappingDirection")} <code>{id}</code></p>
-    {unresolved.length ? <p role="alert">{t("channel.bindingUnresolved", undefined, { models: unresolved.map(model => model.id).join(", ") })}</p> : null}
+    <UnresolvedBindings models={models} channelId={id} rows={rows} onOpenModel={onOpenModel} t={t} />
     <datalist id={optionsId}>{definitions.map(card => <option key={card.id} value={card.id} />)}</datalist>
     {draft ? <>
       <Field label={t("channel.json")}><textarea rows={9} value={draft.text} onChange={event => {
@@ -207,7 +265,7 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
           const checked = e.target.checked;
           writeRows(list => { list[i].enabled = checked; });
         }} /></td>
-        <td><button type="button" className="ghost danger" onClick={() => writeRows(list => list.splice(i, 1))}>{t("entity.delete", "Delete")}</button></td>
+        <td><button type="button" className="ghost danger" onClick={() => deleteRow(i)}>{t("entity.delete", "Delete")}</button></td>
       </tr>)}</tbody></table></div> : tableEditable ? <p className="empty-state">{t("ui.noMappings")}</p> : null}
       <div className="toolbar-cluster">
         <button type="button" disabled={!tableEditable} onClick={() => writeRows(list => list.push({ sourceModelId: "", canonicalModelId: "", enabled: false }))}>{t("channel.addRow")}</button>
@@ -220,7 +278,6 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
         }))}>{t("channel.json")}</button>
       </div>
     </>}
-    {rowError && <p role="alert">{rowError}</p>}
     {issue && <p role="alert">{issue}</p>}
   </fieldset></div>;
 }

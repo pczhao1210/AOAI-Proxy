@@ -64,14 +64,17 @@ test("channel model IDs create identity bindings or enable deployment mappings w
   assert.equal(latest.upstreams[0].modelMappings.find(row => row.sourceModelId === "direct").enabled, false);
 });
 
-test("mapping rows bound by an exposed model stay unchanged until the model switches rows", async () => {
+test("mapping edits that break a binding apply with model links, and deleting a bound row deletes its models", async ctx => {
   const { act } = await import("@testing-library/react/pure.js");
   const { MappingEditor } = await loadAdminModule("/admin-ui/src/components/ChannelModels.jsx");
   const channelId = "ds";
   const bound = { sourceModelId: "DeepSeek-V4.1-Flash", canonicalModelId: "DeepSeek-V4.1-Flash", enabled: true };
   const replacement = { ...bound, sourceModelId: "DeepSeek-V4.1-Flash-1017" };
-  const initial = { upstreams: [{ name: "DS", channelId, modelMappings: [bound] }],
-    models: [{ id: "DeepSeek-V4.1-Flash", canonicalModelId: bound.canonicalModelId, selectedBinding: { channelId, sourceModelId: bound.sourceModelId } }] };
+  const model = { id: "DeepSeek-V4.1-Flash", canonicalModelId: bound.canonicalModelId, selectedBinding: { channelId, sourceModelId: bound.sourceModelId } };
+  const initial = { upstreams: [{ name: "DS", channelId, modelMappings: [bound] }], models: [model],
+    apiKeys: [{ id: "legacy", allowedModels: [model.id] }, { id: "other", modelAccessMode: "selected", allowedModels: ["kept"] }],
+    media: { generation: { defaultModel: model.id } } };
+  const opened = [];
   let latest;
   let setConfigFromTest;
   function Form() {
@@ -79,28 +82,61 @@ test("mapping rows bound by an exposed model stay unchanged until the model swit
     const [drafts, setDrafts] = useState({});
     latest = config;
     setConfigFromTest = setConfig;
-    return createElement(MappingEditor, { config, up: config.upstreams[0], index: 0,
-      definitions: [{ id: "DeepSeek-V4.1-Flash" }, { id: "DeepSeek-V4.1-Flash-1017" }], drafts, setDrafts, t: key => key,
+    return createElement(MappingEditor, { config, up: config.upstreams[0], index: 0, onOpenModel: id => opened.push(id),
+      definitions: [{ id: "DeepSeek-V4.1-Flash" }, { id: "DeepSeek-V4.1-Flash-1017" }], drafts, setDrafts,
+      t: (key, fallback, vars) => key.startsWith("channel.deleteCascade") ? `${key}: ${vars.models} | ${vars.references}` : key,
       updateConfig: mutate => setConfig(current => { const next = structuredClone(current); mutate(next); return next; }) });
   }
   const ui = renderElement(createElement(Form));
-  for (const attempt of [
-    () => fireEvent.change(ui.getByRole("combobox", { name: "channel.source 1" }), { target: { value: replacement.sourceModelId } }),
-    () => fireEvent.change(ui.getByRole("combobox", { name: "channel.canonical 1" }), { target: { value: "DeepSeek-V4.1-Flash-1017" } }),
-    () => fireEvent.click(ui.getByRole("checkbox", { name: "channel.enabled 1" })),
-    () => fireEvent.click(ui.getByRole("button", { name: "entity.delete", exact: true })),
-    () => fireEvent.click(ui.getByRole("button", { name: "channel.disableAll" })),
-    () => fireEvent.click(ui.getByRole("button", { name: "entity.delete DeepSeek-V4.1-Flash" }))
+  const reset = () => act(async () => setConfigFromTest(initial));
+  const rows = () => latest.upstreams[0].modelMappings;
+  for (const [edit, expected] of [
+    [() => fireEvent.change(ui.getByRole("combobox", { name: "channel.source 1" }), { target: { value: replacement.sourceModelId } }), [replacement]],
+    [() => fireEvent.change(ui.getByRole("combobox", { name: "channel.canonical 1" }), { target: { value: replacement.sourceModelId } }),
+      [{ ...bound, canonicalModelId: replacement.sourceModelId }]],
+    [() => fireEvent.click(ui.getByRole("checkbox", { name: "channel.enabled 1" })), [{ ...bound, enabled: false }]],
+    [() => fireEvent.click(ui.getByRole("button", { name: "channel.disableAll" })), [{ ...bound, enabled: false }]]
   ]) {
-    attempt();
-    assert.deepEqual(latest, initial);
-    assert.ok(ui.getAllByRole("alert").some(alert => alert.textContent === "channel.bindingInUse"));
+    edit();
+    assert.deepEqual(rows(), expected);
+    assert.deepEqual(latest.models, initial.models);
+    assert.ok(ui.getByText("channel.bindingUnresolved"));
+    assert.ok(ui.getByText("channel.bindingUnresolvedLinkHint"));
+    fireEvent.click(ui.getByRole("button", { name: model.id }));
+    await reset();
   }
+  assert.deepEqual(opened, Array(4).fill(model.id));
+  assert.equal(ui.queryByText("channel.bindingUnresolved"), null);
+
   fireEvent.click(ui.getByRole("button", { name: "channel.json" }));
   fireEvent.change(ui.container.querySelector("textarea"), { target: { value: JSON.stringify([replacement]) } });
-  assert.equal(ui.getByRole("button", { name: "channel.useJson" }).disabled, true);
-  fireEvent.click(ui.getByRole("button", { name: "channel.cancelJson" }));
+  fireEvent.click(ui.getByRole("button", { name: "channel.useJson" }));
+  assert.deepEqual(rows(), [replacement]);
+  assert.deepEqual(latest.models, initial.models);
+  assert.ok(ui.getByText("channel.bindingUnresolved"));
+  await reset();
 
+  const confirm = ctx.mock.method(globalThis.window, "confirm", () => false);
+  const cascaded = {
+    upstreams: initial.upstreams, models: [], media: { generation: { defaultModel: "" } },
+    apiKeys: [{ id: "legacy", modelAccessMode: "selected", allowedModels: [] }, initial.apiKeys[1]]
+  };
+  for (const [remove, remainingRows] of [
+    [() => fireEvent.click(ui.getByRole("button", { name: "entity.delete", exact: true })), []],
+    [() => fireEvent.click(ui.getByRole("button", { name: `entity.delete ${bound.canonicalModelId}` })), [{ ...bound, enabled: false }]]
+  ]) {
+    confirm.mock.mockImplementation(() => false);
+    remove();
+    assert.deepEqual(latest, initial);
+    confirm.mock.mockImplementation(() => true);
+    remove();
+    assert.equal(confirm.mock.calls.at(-1).arguments[0],
+      `channel.deleteCascadeRefs: ${model.id} | ${model.id}: Key: legacy, ${model.id}: media.generation.defaultModel`);
+    assert.deepEqual(latest, { ...cascaded, upstreams: [{ ...initial.upstreams[0], modelMappings: remainingRows }] });
+    await reset();
+  }
+
+  const calls = confirm.mock.callCount();
   fireEvent.click(ui.getByRole("button", { name: "channel.addRow" }));
   fireEvent.change(ui.getByRole("combobox", { name: "channel.source 2" }), { target: { value: replacement.sourceModelId } });
   fireEvent.change(ui.getByRole("combobox", { name: "channel.canonical 2" }), { target: { value: replacement.canonicalModelId } });
@@ -108,7 +144,9 @@ test("mapping rows bound by an exposed model stay unchanged until the model swit
   await act(async () => setConfigFromTest(current => ({ ...current,
     models: [{ ...current.models[0], selectedBinding: { channelId, sourceModelId: replacement.sourceModelId } }] })));
   fireEvent.click(ui.getAllByRole("button", { name: "entity.delete", exact: true })[0]);
-  assert.deepEqual(latest.upstreams[0].modelMappings, [replacement]);
+  assert.equal(confirm.mock.callCount(), calls, "a row no model selects is deleted without a cascade prompt");
+  assert.deepEqual(rows(), [replacement]);
+  assert.equal(latest.models.length, 1);
   assert.equal(ui.queryByText("channel.bindingUnresolved"), null);
 });
 
@@ -359,4 +397,61 @@ test("deleting an unused legacy channel does not list models bound to another le
   } finally {
     globalThis.window.prompt = prompt;
   }
+});
+
+async function renderRoutingPage(ctx, initial, path) {
+  const { MemoryRouter, useLocation } = await import("react-router");
+  const { default: RoutingPage } = await loadAdminModule("/admin-ui/src/features/channels/RoutingPage.jsx");
+  const { ConfigDraftProvider } = await loadAdminModule("/admin-ui/src/lib/config-draft.jsx");
+  ctx.mock.method(globalThis, "fetch", async () => Response.json({ capabilities: { preview: { models: [], upstreams: [] } } }));
+  const state = {};
+  function Form() {
+    const location = useLocation();
+    const [config, setConfig] = useState(initial);
+    Object.assign(state, { config, location: `${location.pathname}${location.search}` });
+    return createElement(RoutingPage, { config, loadedConfig: initial, view: location.pathname.slice(1), t: key => key,
+      updateConfig: mutate => setConfig(current => { const next = structuredClone(current); mutate(next); return next; }) });
+  }
+  const ui = renderElement(createElement(MemoryRouter, { initialEntries: [path] },
+    createElement(ConfigDraftProvider, null, createElement(Form))));
+  return { ui, state };
+}
+
+const sharedDeployments = () => {
+  const row = sourceModelId => ({ sourceModelId, canonicalModelId: "gpt-5.5", enabled: true });
+  const bind = (id, sourceModelId) => ({ id, canonicalModelId: "gpt-5.5", selectedBinding: { channelId: "east", sourceModelId } });
+  return { upstreams: [{ name: "East", channelId: "east", modelMappings: [row("dep-a"), row("dep-b")] }],
+    models: [bind("solo", "dep-a"), bind("shared-1", "dep-b"), bind("shared-2", "dep-b")],
+    apiKeys: [{ id: "legacy", allowedModels: ["solo"] }] };
+};
+
+test("a channel warning link applies the channel draft before opening the model whose binding broke", async ctx => {
+  const initial = sharedDeployments();
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/channels?edit=east&tab=mappings");
+  fireEvent.click(ui.getByRole("checkbox", { name: "channel.enabled 1" }));
+  assert.deepEqual(state.config, initial, "the edit stays in the channel sheet until applied");
+  const warning = ui.getByText("channel.bindingUnresolved").closest("[role=alert]");
+  fireEvent.click(within(warning).getByRole("button", { name: "solo" }));
+  await waitFor(() => assert.equal(state.location, "/models?edit=solo&tab=basic"));
+  assert.equal(state.config.upstreams[0].modelMappings[0].enabled, false);
+  assert.deepEqual(state.config.models, initial.models);
+});
+
+test("deleting a public model also deletes its mapping row unless another model selects it", async ctx => {
+  const initial = sharedDeployments();
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models?group=public");
+  const prompt = ctx.mock.method(globalThis.window, "prompt", () => "");
+  const remove = id => {
+    prompt.mock.mockImplementation(() => id);
+    const row = ui.getAllByRole("row").find(candidate => within(candidate).queryByRole("button", { name: id }));
+    fireEvent.click(within(row).getByRole("button", { name: "entity.delete" }));
+    return prompt.mock.calls.at(-1).arguments[0];
+  };
+  assert.equal(remove("solo"), "ui.deleteModelConfirmRefs");
+  assert.deepEqual(state.config.models.map(model => model.id), ["shared-1", "shared-2"]);
+  assert.deepEqual(state.config.upstreams[0].modelMappings.map(row => row.sourceModelId), ["dep-b"]);
+  assert.deepEqual(state.config.apiKeys, [{ id: "legacy", modelAccessMode: "selected", allowedModels: [] }]);
+  assert.equal(remove("shared-1"), "ui.deleteModelConfirm");
+  assert.deepEqual(state.config.models.map(model => model.id), ["shared-2"]);
+  assert.deepEqual(state.config.upstreams[0].modelMappings.map(row => row.sourceModelId), ["dep-b"]);
 });

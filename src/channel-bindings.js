@@ -75,10 +75,6 @@ export function unresolvedBindings(models, channelId, rows) {
   return models.filter(model => model?.selectedBinding?.channelId === channelId && !selectsEnabledRow(model, channelId, rows));
 }
 
-export function bindingsBrokenBy(models, channelId, before, after) {
-  return models.filter(model => selectsEnabledRow(model, channelId, before) && !selectsEnabledRow(model, channelId, after));
-}
-
 export function hasHarnessRouteConfirmation(model) {
   return ["clientNativeRoute", "clientConversion"].some(field => Object.values(model[field] || {}).includes(true));
 }
