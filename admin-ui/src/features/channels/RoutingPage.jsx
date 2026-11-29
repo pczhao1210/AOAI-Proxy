@@ -12,6 +12,8 @@ import { channelProviders, channelProviderLabel, createChannel } from "./provide
 import { fetchHarnessEligibility } from "../../api.js";
 import { useCopilotEvidence } from "./use-copilot-evidence.js";
 import RoutePolicyEditor from "./RoutePolicyEditor.jsx";
+import ModelChannelDetails from "./ModelChannelDetails.jsx";
+import { effectiveChannelModel } from "../../../../src/channel-bindings.js";
 
 export default function RoutingPage(props) {
   const { config, loadedConfig, updateConfig, view, t, pricingLibrary = [] } = props;
@@ -53,7 +55,6 @@ export default function RoutingPage(props) {
   const q = params.get("q") || "";
   const status = params.get("status") || "";
   const provider = params.get("provider") || "";
-  const group = params.get("group") || "canonical";
   const query = values => setParams(current => {
     const next = new URLSearchParams(current);
     for (const [key, value] of Object.entries(values)) value ? next.set(key, value) : next.delete(key);
@@ -96,6 +97,15 @@ export default function RoutingPage(props) {
   const open = (item, section = channels ? "connection" : "basic") => { setError(""); query({ edit: identity(item), tab: section }); };
   const boundModels = channel => (config.models || []).filter(model => model.upstream === channel.name
     || (channel.channelId && model.selectedBinding?.channelId === channel.channelId));
+  const currentChannel = model => model.selectedBinding
+    ? config.upstreams?.find(up => up.channelId === model.selectedBinding.channelId)?.name || model.selectedBinding.channelId
+    : model.upstream || "—";
+  const defaultRoute = model => {
+    if (!model.selectedBinding) return model.routes?.["*"] || "—";
+    const up = config.upstreams?.find(up => up.channelId === model.selectedBinding.channelId);
+    const row = up?.modelMappings?.find(row => row?.sourceModelId === model.selectedBinding.sourceModelId && row.canonicalModelId === model.canonicalModelId);
+    return row ? effectiveChannelModel(model, up, row).routes?.["*"] || "—" : "—";
+  };
   const rows = (config[type] || []).filter(item => (!status || (item.status || "active") === status)
     && (!channels || !provider || (item.provider || "azure-openai") === provider)
     && [identity(item), item.displayName, item.name, item.provider, item.canonicalModelId].some(value => String(value || "").toLowerCase().includes(q.toLowerCase())));
@@ -115,15 +125,15 @@ export default function RoutingPage(props) {
     updateConfig(draft => { draft.models = next.models; });
   };
   const columns = [
-    { id: "name", header: t(channels ? "field.name" : "routing.field.proxyModelId"), accessorFn: item => item.name || item.id, cell: ({ row }) => <button className="table-link" onClick={() => open(row.original)}>{row.original.name || row.original.id}</button> },
-    { id: "type", header: t(channels ? "field.provider" : "channel.canonical"), accessorFn: item => channels ? channelProviderLabel(item.provider || "azure-openai")
-      : item.canonicalModelId || props.capabilityView?.models?.find(model => model.modelId === item.id)?.canonicalModelId || t("ui.unknown") },
+    { id: "name", header: t(channels ? "field.name" : "ui.modelName"), accessorFn: item => channels ? item.name : item.displayName || item.id,
+      cell: ({ row, getValue }) => <button className="table-link" onClick={() => open(row.original)}>{getValue()}</button> },
+    { id: "type", header: t(channels ? "field.provider" : "ui.modelId"), accessorFn: item => channels ? channelProviderLabel(item.provider || "azure-openai") : item.id,
+      ...(!channels ? { cell: ({ getValue }) => <code className="model-public-id">{getValue()}</code> } : {}) },
     { accessorKey: "status", header: t("field.status"), cell: ({ row }) => <button className="ghost row-status" onClick={() => setStatus([row.original], row.original.status === "disabled" ? "active" : "disabled")}>{t(`option.${row.original.status || "active"}`)}</button> },
-    { id: "binding", header: t(channels ? "field.baseUrl" : "channel.binding"), accessorFn: item => channels ? masked ? "••••" : item.baseUrl
-      : item.selectedBinding ? `${config.upstreams?.find(up => up.channelId === item.selectedBinding.channelId)?.name || item.selectedBinding.channelId} / ${item.selectedBinding.sourceModelId}` : `${item.upstream || "—"} / ${item.targetModel || "—"}` },
+    { id: "binding", header: t(channels ? "field.baseUrl" : "ui.currentChannel"), accessorFn: item => channels ? masked ? "••••" : item.baseUrl : currentChannel(item) },
     { id: "metadata", header: t(channels ? "channel.mappings" : "field.defaultRoute"), accessorFn: item => channels
       ? item.channelId ? `${item.modelMappings?.filter(mapping => mapping.enabled).length || 0} / ${item.modelMappings?.length || 0}`
-        : t("ui.legacyModelCount", "{count} legacy models", { count: boundModels(item).length }) : item.routes?.["*"] || "—",
+        : t("ui.legacyModelCount", "{count} legacy models", { count: boundModels(item).length }) : defaultRoute(item),
       ...(channels ? { cell: ({ row, getValue }) => <button className="table-link" onClick={() => open(row.original, "mappings")}>{getValue()}</button> } : {}) },
     ...(channels ? [{ id: "auth", header: t("field.upstreamAuthMode"), accessorFn: item => item.provider === "github-copilot" ? "GitHub Copilot" : item.auth?.mode || t("option.inheritAuth") }] : []),
     ...(!channels ? [
@@ -175,19 +185,16 @@ export default function RoutingPage(props) {
         <label className="inline"><input type="checkbox" checked={masked} onChange={event => setMasked(event.target.checked)} />{t("ui.mask")}</label>
         <button onClick={() => { setNewProvider("azure-openai"); setCreating(true); }}>{t("routing.addUpstream")}</button>
       </> : <>
-        <select aria-label={t("ui.groupBy")} value={group} onChange={event => query({ group: event.target.value })}>
-          <option value="canonical">{t("channel.canonical")}</option><option value="public">{t("routing.field.proxyModelId")}</option>
-        </select>
         <button onClick={props.addModel}>{t("routing.addModel")}</button><button className="ghost" onClick={props.addBlankModel}>{t("routing.addBlankModel")}</button>
       </>}
     </div>
     {error ? <p role="alert">{error}</p> : null}
     {discovery.error ? <p role="alert">{discovery.error}</p> : null}
-    {!channels ? <details className="exposure-picker"><summary>{t("channel.exposure")}</summary>
+    {!channels ? <details className="exposure-picker"><summary>{t("ui.exposureBatch")}</summary>
       <ExposurePicker groups={channelCandidates(config.upstreams || [], pricingLibrary, discovery.evidence)} models={config.models || []} search={q} updateConfig={updateExposure} t={t} />
     </details> : null}
-    <DataTable rows={rows} columns={columns} getRowId={identity} label={t(!channels && group === "canonical" ? "ui.groupedModels" : `shell.page.${view}`)} t={t} onBulkStatus={setStatus}
-      groupBy={!channels && group === "canonical" ? "type" : undefined} />
+    <DataTable rows={rows} columns={columns} getRowId={identity} label={t(`shell.page.${view}`)} t={t} onBulkStatus={setStatus}
+      renderDetails={channels ? undefined : model => <ModelChannelDetails model={model} config={config} capabilityView={props.capabilityView} t={t} />} />
     {edit && !item ? <p role="alert">{t("ui.entityMissing")}</p> : null}
     <Modal isOpen={creating} title={t("routing.addUpstream")} onClose={() => setCreating(false)}
       onConfirm={() => addChannel(newProvider)} confirmLabel={t("ui.configureChannel")} cancelLabel={t("common.cancel")} closeLabel={t("common.close")}>

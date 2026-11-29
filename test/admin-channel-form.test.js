@@ -266,7 +266,12 @@ test("mapping editor keeps invalid JSON, and exposure requires an explicit deplo
   fireEvent.click(ui.getByRole("checkbox", { name: "mini" }));
   const publish = ui.getByRole("button", { name: /channel.publish/ });
   assert.equal(publish.disabled, true);
-  fireEvent.change(ui.getByRole("combobox", { name: "channel.binding" }), { target: { value: '["c","b"]' } });
+  const binding = ui.getByRole("combobox", { name: "channel.binding" });
+  fireEvent.change(binding, { target: { value: "" } });
+  assert.equal(binding.value, "", "the blank option clears the preselected binding");
+  assert.equal(publish.disabled, true, "cannot publish until an available binding is selected");
+  assert.ok(ui.getByText("ui.exposureBindingRequired"));
+  fireEvent.change(binding, { target: { value: '["c","b"]' } });
   fireEvent.click(publish);
   assert.deepEqual(latest.models, [{ id: "mini", canonicalModelId: "mini", selectedBinding: { channelId: "c", sourceModelId: "b" } }]);
   fireEvent.click(ui.getByRole("checkbox", { name: "mini (mini)" }));
@@ -274,6 +279,26 @@ test("mapping editor keeps invalid JSON, and exposure requires an explicit deplo
   assert.deepEqual(latest.models, []);
   assert.deepEqual(latest.apiKeys, initial.apiKeys);
   assert.deepEqual(latest.upstreams[0].modelMappings, edited);
+});
+
+test("a single available exposure binding is explanatory text, distinct from the publish checkbox", async () => {
+  const { ExposurePicker, channelCandidates } = await loadAdminModule("/admin-ui/src/components/ChannelModels.jsx");
+  const config = { upstreams: [{ channelId: "east", name: "Azure-East", modelMappings: [
+    { sourceModelId: "deployment", canonicalModelId: "mini", enabled: true }
+  ] }], models: [] };
+  let latest = config;
+  const ui = renderElement(createElement(ExposurePicker, {
+    groups: channelCandidates(config.upstreams, [{ id: "mini" }]), models: config.models, search: "",
+    updateConfig: mutate => { const next = structuredClone(latest); mutate(next); latest = next; }, t: key => key
+  }));
+  assert.ok(ui.getByText("ui.exposureBatchHint"));
+  assert.ok(ui.getByText(/ui.onlyAvailableBinding/));
+  assert.equal(ui.queryByRole("combobox", { name: "channel.binding" }), null);
+  assert.equal(ui.getByRole("checkbox", { name: "mini" }).checked, false);
+  assert.equal(ui.getByRole("button", { name: /channel.publish/ }).disabled, true);
+  fireEvent.click(ui.getByRole("checkbox", { name: "mini" }));
+  assert.equal(ui.getByRole("button", { name: /channel.publish/ }).disabled, false);
+  assert.deepEqual(latest.models, [], "checking creates only a draft selection until explicitly applied");
 });
 
 test("key form removes orphaned permissions without widening a legacy restricted key", async () => {
@@ -399,7 +424,7 @@ test("deleting an unused legacy channel does not list models bound to another le
   }
 });
 
-async function renderRoutingPage(ctx, initial, path) {
+async function renderRoutingPage(ctx, initial, path, props = {}) {
   const { MemoryRouter, useLocation } = await import("react-router");
   const { default: RoutingPage } = await loadAdminModule("/admin-ui/src/features/channels/RoutingPage.jsx");
   const { ConfigDraftProvider } = await loadAdminModule("/admin-ui/src/lib/config-draft.jsx");
@@ -409,7 +434,7 @@ async function renderRoutingPage(ctx, initial, path) {
     const location = useLocation();
     const [config, setConfig] = useState(initial);
     Object.assign(state, { config, location: `${location.pathname}${location.search}` });
-    return createElement(RoutingPage, { config, loadedConfig: initial, view: location.pathname.slice(1), t: key => key,
+    return createElement(RoutingPage, { config, loadedConfig: initial, view: location.pathname.slice(1), t: key => key, ...props,
       updateConfig: mutate => setConfig(current => { const next = structuredClone(current); mutate(next); return next; }) });
   }
   const ui = renderElement(createElement(MemoryRouter, { initialEntries: [path] },
@@ -424,6 +449,72 @@ const sharedDeployments = () => {
     models: [bind("solo", "dep-a"), bind("shared-1", "dep-b"), bind("shared-2", "dep-b")],
     apiKeys: [{ id: "legacy", allowedModels: ["solo"] }] };
 };
+
+test("exposed models show public IDs prominently and collapse all channel mappings until expanded", async ctx => {
+  const initial = sharedDeployments();
+  initial.models[0].displayName = "Friendly model";
+  initial.models[0].bindingOverride = { ...initial.models[0].selectedBinding, routes: { "*": "responses" } };
+  initial.models[1].bindingOverride = { ...initial.models[0].selectedBinding, routes: { "*": "messages" } };
+  initial.upstreams[0].modelMappings[1].routes = { "*": "chat/completions" };
+  initial.upstreams.push({ name: "West", channelId: "west", status: "disabled", modelMappings: [
+    { sourceModelId: "dep-c", canonicalModelId: "gpt-5.5", enabled: false },
+    { sourceModelId: "not-this-model", canonicalModelId: "gpt-4o", enabled: true }
+  ] });
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models");
+  const table = ui.getByRole("table");
+  assert.deepEqual(within(table).getAllByRole("columnheader").slice(1).map(cell => cell.textContent.trim()), [
+    "ui.modelName", "ui.modelId", "field.status", "ui.currentChannel", "field.defaultRoute",
+    "shell.page.clients", "Catalog", "changes.unsaved", "ui.actions"
+  ]);
+  assert.equal(ui.queryByRole("rowheader"), null, "default listing has no canonical group headings");
+  const row = within(table).getAllByRole("row").find(row => within(row).queryByRole("button", { name: "Friendly model" }));
+  assert.equal(within(row).getByText("solo").closest("code")?.className, "model-public-id");
+  assert.ok(within(row).getByText("responses"), "binding-scoped wildcard override is shown");
+  const shared = within(table).getAllByRole("row").find(row => within(row).queryByRole("button", { name: "shared-1" }));
+  assert.ok(within(shared).getByText("chat/completions"), "an override for an old binding does not mask the selected mapping's route");
+  const toggle = within(row).getByRole("button", { name: "ui.expandDetails" });
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(ui.queryByRole("table", { name: "ui.modelChannelMappings" }), null);
+  fireEvent.click(toggle);
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  const detail = ui.getByRole("table", { name: "ui.modelChannelMappings" });
+  const mappings = within(detail).getAllByRole("row").slice(1);
+  assert.equal(mappings.length, 3, "all matching deployments, including disabled ones, are shown");
+  assert.deepEqual(mappings.map(row => within(row).getAllByRole("cell")[1].textContent), ["dep-a", "dep-b", "dep-c"]);
+  assert.ok(within(mappings[0]).getByText("ui.currentBinding"));
+  assert.equal(within(mappings[1]).queryByText("ui.currentBinding"), null);
+  assert.equal(within(mappings[2]).getAllByText("option.disabled").length, 2, "mapping and channel status stay distinct");
+  assert.equal(within(mappings[2]).getByRole("link", { name: "West" }).getAttribute("href"), "/channels?edit=west&tab=mappings");
+  assert.deepEqual(state.config, initial, "expansion is read-only");
+
+  fireEvent.click(toggle);
+  assert.equal(ui.queryByRole("table", { name: "ui.modelChannelMappings" }), null);
+  fireEvent.click(within(row).getByRole("checkbox"));
+  fireEvent.click(ui.getByRole("button", { name: "ui.disable" }));
+  assert.equal(state.config.models[0].status, "disabled");
+  assert.equal(state.config.models[1].status, undefined, "detail rows never enter bulk selection");
+});
+
+test("legacy model details use Catalog evidence and retain the current binding when Catalog is unavailable", async ctx => {
+  const initial = { upstreams: [{ name: "Legacy-East" }, { name: "Legacy-West" }], models: [
+    { id: "public-a", upstream: "Legacy-East", targetModel: "a", routes: { "*": "chat/completions" } },
+    { id: "public-b", upstream: "Legacy-West", targetModel: "b" },
+    { id: "alias-b", upstream: "Legacy-West", targetModel: "b" }
+  ] };
+  const capabilityView = { models: initial.models.map(model => ({ modelId: model.id, canonicalModelId: "gpt-5.5" })) };
+  for (const view of [capabilityView, null]) {
+    const { ui } = await renderRoutingPage(ctx, initial, "/models", { capabilityView: view });
+    const row = ui.getAllByRole("row").find(row => within(row).queryByRole("button", { name: "public-a" }));
+    assert.ok(within(row).getByText("chat/completions"));
+    fireEvent.click(within(row).getByRole("button", { name: "ui.expandDetails" }));
+    const detail = ui.getByRole("table", { name: "ui.modelChannelMappings" });
+    const mappings = within(detail).getAllByRole("row").slice(1);
+    assert.equal(mappings.length, view ? 2 : 1, "shared legacy deployments deduplicate; no guessed cross-channel match");
+    assert.ok(within(mappings[0]).getByText("ui.currentBinding"));
+    assert.equal(within(mappings[0]).getByRole("link", { name: "Legacy-East" }).getAttribute("href"), "/channels?edit=Legacy-East&tab=mappings");
+    ui.unmount();
+  }
+});
 
 test("a channel warning link applies the channel draft before opening the model whose binding broke", async ctx => {
   const initial = sharedDeployments();

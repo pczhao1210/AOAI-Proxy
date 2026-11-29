@@ -57,7 +57,13 @@ Channel form tests retain explicit Catalog approval, stale-discovery fencing,
 invalid mapping JSON retention and no implicit publication/Key grants.
 They also cover same-name model IDs, reuse/bulk activation of deployment-to-card
 mappings, and first-edit legacy migration preserving zero-price overrides and
-permissions. Full-JSON replacement tests fence other persistence entry points
+permissions. The exposed-model table separates display names from public IDs,
+defaults to collapsed per-deployment channel details (including disabled rows),
+and retains read-only expansion, legacy Catalog matching and model-only bulk
+selection. Its default-route column honors only overrides for the current binding.
+Batch exposure distinguishes a sole available preselection from publication and
+requires an explicit binding after clearing a multi-channel selection.
+Full-JSON replacement tests fence other persistence entry points
 while raw edits are pending; Copilot setup tests distinguish missing admin
 authentication from GitHub device authorization.
 

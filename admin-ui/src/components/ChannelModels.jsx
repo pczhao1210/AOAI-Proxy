@@ -307,6 +307,10 @@ export function BindingSelect({ choices, value, onChange, t }) {
   const key = ref => JSON.stringify([ref.channelId, ref.sourceModelId]);
   const missing = value && !choices.some(choice => key(choice.ref) === key(value));
   return <Field label={t("channel.binding")}><select value={value ? key(value) : ""} onChange={e => {
+    if (!e.target.value) {
+      onChange(null);
+      return;
+    }
     const choice = choices.find(c => key(c.ref) === e.target.value);
     if (choice?.available) onChange(choice.ref);
   }}><option value="">—</option>
@@ -327,7 +331,7 @@ export function ExposurePicker({ groups, models, search, updateConfig, t }) {
     const exposed = models.filter(m => m.canonicalModelId === canonicalModelId || m.id === canonicalModelId);
     const available = choices.filter(c => c.available);
     const entry = selections.get(canonicalModelId);
-    const ref = entry?.ref ?? (available.length === 1 ? available[0].ref : null);
+    const ref = Object.hasOwn(entry || {}, "ref") ? entry.ref : available.length === 1 ? available[0].ref : null;
     const valid = ref && available.some(c => sameBinding(c.ref, ref));
     if (!exposed.length && entry?.selected) pending.push({ id: canonicalModelId, canonicalModelId, selectedBinding: valid ? ref : null });
     const removable = exposed.every(m => m.selectedBinding && !Object.values(m.clientCompatibility || {}).some(Boolean));
@@ -341,12 +345,17 @@ export function ExposurePicker({ groups, models, search, updateConfig, t }) {
       <label><input type="checkbox" disabled={exposed.length ? !removable : !available.length}
         checked={entry?.selected ?? !!exposed.length} onChange={e => select({ selected: e.target.checked, ref })} /> {canonicalModelId}
         {exposed.length > 0 && ` (${exposed.map(m => m.id).join(", ")})`}</label>
-      {exposed.length ? <small>{choices.map(choice => choice.label).join(" · ")}</small> :
-        <BindingSelect choices={choices} value={ref} onChange={newRef => select({ ref: newRef })} t={t} />}
+      {exposed.length ? <small>{choices.map(choice => choice.label).join(" · ")}</small> : available.length === 1
+        ? <p className="exposure-binding-note"><strong>{t("ui.onlyAvailableBinding")}</strong> {available[0].label}</p>
+        : <div className="exposure-binding-select">
+          <BindingSelect choices={choices} value={ref} onChange={newRef => select({ ref: newRef })} t={t} />
+          {entry?.selected && !valid ? <small role="alert">{t("ui.exposureBindingRequired")}</small> : null}
+        </div>}
     </div>);
   }
   if (!groups.size) return null;
-  return <fieldset><legend>{t("channel.exposure")}</legend>
+  return <fieldset className="exposure-batch"><legend>{t("ui.exposureBatch")}</legend>
+    <p className="muted">{t("ui.exposureBatchHint")}</p>
     <Field label={t("channel.filter")}><select value={filter} onChange={e => setFilter(e.target.value)}>
       {["all", "exposed", "unexposed", "unavailable"].map(v => <option key={v} value={v}>{t(v === "all" ? "keys.summary.all" : `channel.${v}`)}</option>)}
     </select></Field>
