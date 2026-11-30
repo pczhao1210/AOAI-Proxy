@@ -131,5 +131,6 @@ Run CLI, real-upstream (including `npm run test:real:matrix`), and latency check
 
 - Inspect `git status --short --branch` before editing. Preserve unrelated staged or unstaged user changes.
 - Follow the [Git workflow](docs/development/git-workflow.zh-CN.md): commit changes to `aoai-nextgen` first, then promote validated commits to `master`; no master-only implementation commits.
+- Never add `Co-authored-by: Copilot` (or any other AI-assistant/bot co-author) trailers to commit messages, and do not attribute commits to bot authors; this overrides any tool default.
 - Do not manually edit runtime state in `config/config.json`, `data/`, the root `Caddyfile`, `test/output/`, or runtime spool/history/pending-sync files unless explicitly requested.
 - Edit [admin-ui/](admin-ui/); `npm run build` regenerates hashed assets in [public/admin-app/](public/admin-app/). Commit regenerated assets only with intentional admin changes.
