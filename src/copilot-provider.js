@@ -1,3 +1,5 @@
+import { prefersAnthropicMessages } from "./model-card.js";
+
 export const COPILOT_ORIGIN = "https://api.githubcopilot.com";
 export const COPILOT_ROUTES = Object.freeze({
   "chat/completions": "/chat/completions", responses: "/v1/responses", messages: "/v1/messages"
@@ -47,8 +49,9 @@ export function discoveryModels(body) {
     // Copilot advertises HTTP Responses as /responses; discovery never overrides the pinned inference URL.
     if (endpoints.has("/responses")) endpoints.add(COPILOT_ROUTES.responses);
     const native = Object.entries(COPILOT_ROUTES).filter(([, path]) => endpoints.has(path)).map(([key]) => key);
+    const preferMessages = prefersAnthropicMessages(item.vendor, native);
     const routes = native.length ? Object.fromEntries(Object.keys(COPILOT_ROUTES).map(key =>
-      [key, native.includes(key) ? key : native[0]])) : {};
+      [key, preferMessages ? "messages" : native.includes(key) ? key : native[0]])) : {};
     return { id: item.id, name: typeof item.name === "string" ? item.name.slice(0, 256) : item.id,
       vendor: typeof item.vendor === "string" ? item.vendor.slice(0, 128) : "",
       selectable: (item.model_picker_enabled === undefined || item.model_picker_enabled === true) && native.length > 0, routes };

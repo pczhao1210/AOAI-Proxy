@@ -3,7 +3,7 @@ import { EntityCard, Field, ListInput, Section } from "./ui.jsx";
 import { BindingSelect, channelCandidates, ExposurePicker, MappingEditor } from "./ChannelModels.jsx";
 import CopilotChannel from "./CopilotChannel.jsx";
 import { copilotIdentity, isCopilotChannel } from "../copilot.js";
-import { channelProviders } from "../features/channels/providers.js";
+import { channelProviders, renameChannel } from "../features/channels/providers.js";
 import {
   applyPricingTemplateToModel,
   findPricingTemplateByHint,
@@ -184,11 +184,8 @@ export default function RoutingTab({
                 >
                   <div className="connection-fields" hidden={editor?.section === "mappings"}>
                   <div className="form-grid compact">
-                    <Field label={t("field.name", "Name")}><input value={item.name || ""} onChange={(event) => updateConfig((next) => {
-                      const oldName = next.upstreams[index].name;
-                      next.upstreams[index].name = event.target.value;
-                      for (const model of next.models || []) if (model.upstream === oldName) model.upstream = event.target.value;
-                    })} /></Field>
+                    <Field label={t("field.name", "Name")}><input value={item.name || ""} onChange={(event) =>
+                      updateConfig(next => renameChannel(next, index, event.target.value))} /></Field>
                     <Field label={t("field.provider", "Provider")}><select disabled={copilot} value={item.provider || "azure-openai"} onChange={(event) => {
                       const provider = event.target.value;
                       if (provider.trim().toLowerCase() !== "github-copilot") updateConfig(next => { next.upstreams[index].provider = provider; });

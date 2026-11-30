@@ -1,5 +1,6 @@
 import { findPricingDefinitionForModel } from "../pricing-library.js";
 import { getDescriptorRouteTargets } from "../model-catalog.js";
+import { prefersAnthropicMessages } from "../model-card.js";
 
 const upstreamIndexCache = new WeakMap();
 const modelIndexCache = new WeakMap();
@@ -121,7 +122,6 @@ export function resolveEffectiveRouteKey(routeKey, model, upstream, override = n
   }
   if (requestedRouteKey !== "images/generations") {
     if (override || !TEXT_ROUTE_KEYS.has(requestedRouteKey)) return requestedRouteKey;
-    const definition = resolveModelDefinition(model, descriptor);
     const descriptorInterfaces = Array.isArray(descriptor?.interfaces) ? descriptor.interfaces : [];
     const hostingMode = normalizeLower(model?.hostingMode || definition?.defaultHostingMode);
     const configuredInterfaces = descriptorInterfaces.length > 0
@@ -132,6 +132,7 @@ export function resolveEffectiveRouteKey(routeKey, model, upstream, override = n
     const interfaces = Array.isArray(configuredInterfaces)
       ? configuredInterfaces.filter((item) => TEXT_ROUTE_KEYS.has(item))
       : [];
+    if (prefersAnthropicMessages(definition?.provider, interfaces)) return "messages";
     if (interfaces.includes(requestedRouteKey)) return requestedRouteKey;
     const defaultInterface = normalizeLower(descriptor?.defaultInterface || definition?.defaultInterface);
     if (interfaces.includes(defaultInterface)) return defaultInterface;

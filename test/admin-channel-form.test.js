@@ -450,6 +450,79 @@ const sharedDeployments = () => {
     apiKeys: [{ id: "legacy", allowedModels: ["solo"] }] };
 };
 
+test("advanced channel JSON edits one draft, retains invalid text, and keeps legacy model names in sync", async ctx => {
+  const initial = { upstreams: [{ name: "One", auth: { mode: "apiKey", apiKey: "__AOAI_PROXY_REDACTED__" }, priority: 1 },
+    { name: "Two", routes: {} }], models: [{ id: "legacy", upstream: "One" }], apiKeys: [{ id: "untouched" }] };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/channels?edit=One&tab=advanced");
+  const editor = () => ui.getByRole("textbox", { name: "channel.editJson" });
+  const apply = () => fireEvent.click(ui.getByRole("button", { name: "ui.applyDraft" }));
+  const change = value => fireEvent.change(editor(), { target: { value } });
+  assert.deepEqual(JSON.parse(editor().value), initial.upstreams[0]);
+  change("{");
+  apply();
+  assert.ok(within(ui.getByRole("dialog")).getByRole("alert"));
+  assert.deepEqual(state.config, initial);
+  fireEvent.click(ui.getByRole("tab", { name: "ui.policy" }));
+  fireEvent.click(ui.getByRole("tab", { name: "ui.advanced" }));
+  assert.equal(editor().value, "{");
+  change(JSON.stringify({ ...initial.upstreams[0], name: "Two" }));
+  apply();
+  assert.ok(within(ui.getByRole("dialog")).getByText("ui.identityRequired"));
+  const updated = { ...initial.upstreams[0], name: "Renamed", priority: 0 };
+  change(JSON.stringify(updated));
+  assert.deepEqual(state.config, initial);
+  apply();
+  await waitFor(() => assert.equal(state.location, "/channels"));
+  assert.deepEqual(state.config, { ...initial, upstreams: [updated, initial.upstreams[1]], models: [{ id: "legacy", upstream: "Renamed" }] });
+});
+
+test("Copilot channel JSON can edit mapping routes but not the managed connection or the channel ID", async ctx => {
+  const { newCopilotChannel } = await import("../admin-ui/src/copilot.js");
+  const channel = newCopilotChannel("gh", "GitHub");
+  channel.auth.credentialRef = "test-ref";
+  const initial = { upstreams: [channel], models: [], apiKeys: [] };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/channels?edit=gh&tab=advanced",
+    { pricingLibrary: [{ id: "claude-sonnet-5-5" }] });
+  const apply = value => {
+    fireEvent.change(ui.getByRole("textbox", { name: "channel.editJson" }), { target: { value: JSON.stringify(value) } });
+    fireEvent.click(ui.getByRole("button", { name: "ui.applyDraft" }));
+  };
+  for (const patch of [{ auth: { mode: "apiKey" } }, { channelId: "other" }, { modelMappings: {} }]) {
+    apply({ ...channel, ...patch });
+    assert.ok(within(ui.getByRole("dialog")).getByRole("alert"));
+    assert.deepEqual(state.config, initial);
+  }
+  const updated = { ...channel, modelMappings: [{ enabled: true, sourceModelId: "claude-sonnet-5.5", canonicalModelId: "claude-sonnet-5-5",
+    routes: { "chat/completions": "messages", responses: "messages", messages: "messages" } }] };
+  apply(updated);
+  await waitFor(() => assert.deepEqual(state.config, { ...initial, upstreams: [updated] }));
+});
+
+test("disabling the advanced JSON editor leaves the channel preview read-only", async ctx => {
+  const initial = { ...sharedDeployments(), admin: { features: { enableLegacyJsonEditor: false } } };
+  const { ui } = await renderRoutingPage(ctx, initial, "/channels?edit=east&tab=advanced");
+  assert.ok(ui.getByText("advanced.disabled"));
+  assert.ok(!ui.queryByRole("textbox", { name: "channel.editJson" }));
+  assert.deepEqual(JSON.parse(ui.getByRole("dialog").querySelector("pre").textContent), initial.upstreams[0]);
+});
+
+test("stale channel JSON cannot overwrite a newer panel edit and discarding just the JSON keeps that edit", async ctx => {
+  const initial = sharedDeployments();
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/channels?edit=east&tab=advanced");
+  const editor = () => ui.getByRole("textbox", { name: "channel.editJson" });
+  fireEvent.change(editor(), { target: { value: JSON.stringify({ ...initial.upstreams[0], priority: 1 }) } });
+  fireEvent.click(ui.getByRole("tab", { name: "ui.connection" }));
+  fireEvent.change(ui.getByRole("spinbutton", { name: "field.priority" }), { target: { value: "2" } });
+  fireEvent.click(ui.getByRole("tab", { name: "ui.advanced" }));
+  fireEvent.click(ui.getByRole("button", { name: "ui.applyDraft" }));
+  assert.ok(within(ui.getByRole("dialog")).getByText("channel.jsonStale"));
+  assert.deepEqual(state.config, initial);
+  fireEvent.click(ui.getByRole("button", { name: "channel.cancelJson" }));
+  assert.equal(JSON.parse(editor().value).priority, 2);
+  fireEvent.click(ui.getByRole("button", { name: "ui.applyDraft" }));
+  await waitFor(() => assert.equal(state.config.upstreams[0].priority, 2));
+});
+
 test("exposed models show public IDs prominently and collapse all channel mappings until expanded", async ctx => {
   const initial = sharedDeployments();
   initial.models[0].displayName = "Friendly model";

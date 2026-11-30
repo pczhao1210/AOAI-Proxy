@@ -1198,7 +1198,7 @@ function AdminConsole() {
         ...(JSON.stringify(config?.models) !== JSON.stringify(loadedConfig.models) ? ["models", "clients"] : []),
         ...(configDiffCount ? ["config"] : [])
       ])}
-      saveDock={dirty || hasEntityDrafts || configCleanupRequired ? (
+      saveDock={(dirty || hasEntityDrafts || configCleanupRequired) && !(activeTab === "advanced" && pendingConfigJson) ? (
         <aside className="save-dock" role="status" aria-live="polite">
           <div className="save-dock-copy">
             <strong>{dirty || hasEntityDrafts ? t("changes.unsaved", "Unsaved changes") : t("config.flagCleanupPending", "Configuration cleanup pending")}</strong>

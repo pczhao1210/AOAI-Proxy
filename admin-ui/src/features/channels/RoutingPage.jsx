@@ -8,7 +8,7 @@ import Sheet from "../../components/ui/Sheet.jsx";
 import { useConfigDraft } from "../../lib/config-draft.jsx";
 import { cloneJson, ensureUniqueName, newChannelId } from "../../utils.js";
 import { Field, Modal } from "../../components/ui.jsx";
-import { channelProviders, channelProviderLabel, createChannel } from "./providers.js";
+import { channelProviders, channelProviderLabel, createChannel, parseChannelJson, renameChannel } from "./providers.js";
 import { fetchHarnessEligibility } from "../../api.js";
 import { useCopilotEvidence } from "./use-copilot-evidence.js";
 import RoutePolicyEditor from "./RoutePolicyEditor.jsx";
@@ -50,6 +50,9 @@ export default function RoutingPage(props) {
   }, [snapshot, Boolean(cached)]);
   const selectedIndex = cached?.index ?? (config[type] || []).findIndex(item => identity(item) === edit);
   const item = snapshot[type]?.[selectedIndex];
+  const jsonEnabled = config.admin?.features?.enableLegacyJsonEditor !== false;
+  const channelJson = cached?.channelJson;
+  const pendingMappings = Object.keys(cached?.mappingDrafts || {}).length > 0;
   const tabs = channels ? ["connection", "mappings", "routes", "policy", "advanced"] : ["basic", "routes", "policy", "advanced"];
   const tab = tabs.includes(params.get("tab")) ? params.get("tab") : tabs[0];
   const q = params.get("q") || "";
@@ -61,24 +64,52 @@ export default function RoutingPage(props) {
     return next;
   });
   const update = mutator => {
-    const value = cloneJson(snapshot); mutator(value);
-    setEntityDrafts(prev => ({ ...prev, [cacheKey]: { ...cached, base: cached?.base || config, value, index: selectedIndex } }));
+    setEntityDrafts(prev => {
+      const current = prev[cacheKey];
+      const value = cloneJson(current?.value || config); mutator(value);
+      return { ...prev, [cacheKey]: { ...current, base: current?.base || config, value, index: selectedIndex } };
+    });
+  };
+  const setChannelJson = text => {
+    setError("");
+    setEntityDrafts(prev => {
+      const current = prev[cacheKey] || { base: config, value: snapshot, index: selectedIndex };
+      if (text == null && current.base === current.value && !Object.keys(current.mappingDrafts || {}).length) {
+        const next = { ...prev }; delete next[cacheKey]; return next;
+      }
+      return { ...prev, [cacheKey]: { ...current, channelJson: text == null ? null : { text, base: current.channelJson?.base || item } } };
+    });
   };
   const clear = () => setEntityDrafts(prev => {
     const next = { ...prev }; delete next[cacheKey]; return next;
   });
   const applyDraft = () => {
-    if (Object.keys(cached?.mappingDrafts || {}).length) { setError(t("channel.pendingJson")); return false; }
+    if (pendingMappings) { setError(t("channel.pendingJson")); return false; }
     if (cached && JSON.stringify(cached.base) !== JSON.stringify(config)) { setError(t("ui.entityConflict")); return false; }
-    const id = channels ? item.name : item.id;
-    if (!id?.trim() || snapshot[type].some((other, index) => index !== selectedIndex && (channels ? other.name : other.id) === id)) {
+    let candidate = snapshot;
+    if (channelJson) {
+      if (!jsonEnabled || tab !== "advanced") { setError(t("channel.jsonPending")); return false; }
+      if (JSON.stringify(channelJson.base) !== JSON.stringify(item)) { setError(t("channel.jsonStale")); return false; }
+      let channel;
+      try {
+        const ids = new Set([...pricingLibrary.map(card => card.id), ...(props.capabilityView?.models || []).map(model => model.canonicalModelId)]);
+        channel = parseChannelJson(channelJson.text, item, ids, t);
+      } catch (failure) { setError(failure.message); return false; }
+      candidate = cloneJson(snapshot);
+      renameChannel(candidate, selectedIndex, channel.name);
+      candidate.upstreams[selectedIndex] = channel;
+    }
+    const identityField = channels ? "name" : "id";
+    const id = candidate[type][selectedIndex][identityField];
+    if (typeof id !== "string" || !id.trim() || candidate[type].some((other, index) =>
+      index !== selectedIndex && other[identityField]?.trim() === id.trim())) {
       setError(t("ui.identityRequired"));
       return false;
     }
     if (cached) updateConfig(next => {
-      for (const key of new Set([...Object.keys(cached.base), ...Object.keys(snapshot)])) {
-        if (JSON.stringify(cached.base[key]) !== JSON.stringify(snapshot[key])) {
-          if (Object.hasOwn(snapshot, key)) next[key] = cloneJson(snapshot[key]);
+      for (const key of new Set([...Object.keys(cached.base), ...Object.keys(candidate)])) {
+        if (JSON.stringify(cached.base[key]) !== JSON.stringify(candidate[key])) {
+          if (Object.hasOwn(candidate, key)) next[key] = cloneJson(candidate[key]);
           else delete next[key];
         }
       }
@@ -221,7 +252,13 @@ export default function RoutingPage(props) {
         </div> : null}
         <Link to="/models">{t("ui.manageExposure")}</Link>
       </section> : null}
-      {tab === "advanced" ? <pre>{JSON.stringify(item, null, 2)}</pre> : null}
+      {tab === "advanced" && item ? channels && jsonEnabled ? <>
+        <Field label={t("channel.editJson")} hint={t(pendingMappings ? "channel.pendingJson" : "channel.editJsonHint")}>
+          <textarea aria-label={t("channel.editJson")} className="json-editor" spellCheck={false} rows={20} disabled={pendingMappings}
+            value={channelJson?.text ?? JSON.stringify(item, null, 2)} onChange={event => setChannelJson(event.target.value)} />
+        </Field>
+        {channelJson && <button type="button" className="ghost" onClick={() => setChannelJson(null)}>{t("channel.cancelJson")}</button>}
+      </> : <>{channels && <p>{t("advanced.disabled")}</p>}<pre>{JSON.stringify(item, null, 2)}</pre></> : null}
       {item && ["routes", "policy"].includes(tab) ? <RoutePolicyEditor item={item} channels={channels} tab={tab} t={t}
         update={mutate => update(next => mutate(next[type][selectedIndex]))} /> : null}
       <div hidden={!["connection", "mappings", "basic"].includes(tab)}>

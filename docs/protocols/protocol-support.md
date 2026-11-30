@@ -75,6 +75,8 @@ Copilot 渠道只承接经连接发现并勾选的文本协议。已识别的 `/
 
 因此共有三条原生路径和六条跨协议路径。
 
+对支持 Messages 的 Anthropic 模型，默认让三个文本入口都走 Messages；因此 Chat 和 Responses 客户端使用的仍是上表中的转换路径。普通渠道依据模型卡和托管模式，显式路由优先；GitHub Copilot 依据该型号实际公布的端点生成映射，已有映射不会随清单刷新自动修改。详见[渠道配置](../configuration/feature-flags.zh-CN.md#copilot-型号为什么不能勾选)。
+
 ### 2.3 核心结论
 
 1. 原生路径是完整能力的首选路径。

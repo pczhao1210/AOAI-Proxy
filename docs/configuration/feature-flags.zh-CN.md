@@ -5,7 +5,8 @@
 ## 去哪里配置
 
 - 管理页：访问 `/admin`（或自定义 `server.adminPath`）。常用开关位于 **设置** 的八个子页；渠道与模型策略位于对应实体的编辑抽屉。下文保留的 Workspace / Routing / Ops 名称对应迁移前的表单分区。
-- 完整 JSON：配置中心 → JSON（需开启 `admin.features.enableLegacyJsonEditor`），或直接编辑 [`config/sample_config.json`](../../config/sample_config.json) 对应的持久化配置。
+- 单个渠道：**渠道 → 编辑 → 高级 → 当前渠道 JSON**（需开启 `admin.features.enableLegacyJsonEditor`）。这里编辑的是该渠道对象，不是 `upstreams` 数组。可直接改 `modelMappings`、路由或策略，保留 `channelId` 和脱敏占位符；点**应用到草稿**，再**检查并保存**。无效 JSON 不会写入草稿。GitHub Copilot 的连接身份、认证和渠道端点仍由专用控件管理。
+- 完整 JSON：设置 → 配置 JSON（需开启 `admin.features.enableLegacyJsonEditor`）。修改后使用编辑器下方的“审阅并覆盖配置”，而不是全局保存栏；也可直接编辑 [`config/sample_config.json`](../../config/sample_config.json) 对应的持久化配置。
 - 权威默认值：[`src/config.js`](../../src/config.js) 中的 `DEFAULTS`。
 - 环境变量：由容器或进程环境设置，优先于持久化配置。
 
@@ -61,7 +62,8 @@ JSON 中的所有有效布尔开关及被迁移的旧布尔别名只接受 `true
 - Key 的授权对象是**公开 ID**。新建 Key 默认 `selected: []`，不能调用任何模型。`all` 包含未来发布且启用的模型，不能与非空名单并用。旧 Key 省略模式时，非空名单按原 ID 限制，省略或空名单依旧不限制。删除被引用的 ID 时必须在 **Key 管理** 中显式修正名单；停用模型仍不可访问。`requireApiKey=false` 允许不带 Key 的匿名身份，不能用于强隔离。
 - 保存、重载和回滚复用现有修订及应用流程。降低版本前先转换回旧版能等价表达的配置，尤其不要把 `selected: []` 转为旧版空名单（含义相反，应停用该 Key）。
 - 若部署的服务端已配置 Copilot 凭据存储，可在**上游 / 模型 → 新增 GitHub Copilot 渠道**中选择 GitHub Copilot（VS Code）或 OpenCode 身份，在 GitHub 设备授权页面完成登录。查询状态只读；刷新清单是独立管理操作。草稿只接收服务端生成的 `credentialRef`，不填写 token；凭据不可用时不回落到 Azure 认证。
-- Copilot 渠道不提供手填型号或映射 JSON。新发现的条目默认不勾选，只能勾选本连接当前可选、具有文本协议证据的准确 ID；名称相似不等于 Catalog 匹配，可显式选择正确的 Catalog ID。清单过期或失败时不能新增绑定，但可以停用映射或切出。变更使用原有全局草稿审阅保存。断开前要先保存解绑或切换；本地断开不会撤销 [GitHub 的 OAuth 授权](https://github.com/settings/applications)。
+- Copilot 渠道的映射页从发现清单勾选型号，也可在渠道的**高级**页编辑 `modelMappings`；两种入口共用相同的服务端保存校验。新发现的条目默认不勾选，只能启用本连接当前可选、具有文本协议证据的准确 ID；名称相似不等于 Catalog 匹配，可显式选择正确的 Catalog ID。清单过期或失败时不能新增绑定，但可以停用映射或切出。变更使用原有全局草稿审阅保存。断开前要先保存解绑或切换；本地断开不会撤销 [GitHub 的 OAuth 授权](https://github.com/settings/applications)。
+- Anthropic 模型默认让 Chat、Responses 和 Messages 三个文本入口都走 Messages。普通渠道以模型卡的厂商和当前托管模式的接口为准，不覆盖显式路由。Copilot 以 GitHub 返回的 `vendor: "Anthropic"` 和该型号的 `/v1/messages` 为准；未公布 Messages 时仍按已发现的协议选路，不因型号名包含 `claude` 就放行。升级后请**刷新型号清单**；已启用的旧映射不会自动改写，可在同一草稿中取消勾选后重新勾选，或在完整 JSON 中按新箭头修改，再审阅保存。若手填路由与发现结果不符，或型号不可选，保存仍会返回 `COPILOT_MODEL_NOT_ENABLED`。
 
 ### Copilot 型号为什么不能勾选
 

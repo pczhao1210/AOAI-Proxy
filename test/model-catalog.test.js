@@ -2035,6 +2035,23 @@ test("final upstream URLs cannot resolve outside the model Catalog interfaces", 
   }).backendRouteKey, "vendor/responses");
 });
 
+test("Anthropic text defaults prefer Messages across hosts without overriding explicit routes or hosting evidence", () => {
+  const definition = { id: "multi", provider: "anthropic", interfaces: ["messages", "responses", "chat/completions"],
+    interfacesByHostingMode: { chat: ["chat/completions"] } };
+  for (const provider of ["azure-openai", "anthropic", "openai"]) {
+    const upstream = { name: "test", provider, baseUrl: "https://example.test/",
+      routes: { messages: "/v1/messages", responses: "/v1/responses", "chat/completions": "/v1/chat/completions" } };
+    const plan = (routeKey, fields = {}) => {
+      const model = { id: "public", upstream: "test", pricingRef: "multi", ...fields };
+      const snapshot = compileModelCatalog({ upstreams: [upstream], models: [model] }, [definition]);
+      return resolveRoutePlan({ routeKey, model, upstream, descriptor: resolveModelDescriptor("public", snapshot) });
+    };
+    for (const route of definition.interfaces) assert.equal(plan(route).targetUrl, "https://example.test/v1/messages");
+    assert.equal(plan("responses", { routes: { responses: "responses" } }).backendRouteKey, "responses");
+    assert.equal(plan("responses", { hostingMode: "chat" }).backendRouteKey, "chat/completions");
+  }
+});
+
 test("fallback routing honors the catalog default interface", () => {
   const routeConfig = {
     upstreams: [{ name: "azure", provider: "azure-openai" }],

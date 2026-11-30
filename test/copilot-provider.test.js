@@ -215,6 +215,31 @@ async function withOfflineCopilot(profile, run) {
     proxyEnv: { COPILOT_FIXTURE_PROFILE: profile, COPILOT_VSCODE_CLIENT_ID: "", COPILOT_OPENCODE_CLIENT_ID: "" } });
 }
 
+test("offline Copilot approves Anthropic Messages defaults only for models advertising that endpoint", async () => {
+  await withOfflineCopilot("vscode", async (ctx, { status, save }) => {
+    const cfg = (await ctx.adminRequest("/admin/api/config")).json;
+    const up = newCopilotChannel("test-channel", "test-copilot");
+    up.auth.credentialRef = status.credentialRef;
+    cfg.upstreams.push(up);
+    const routes = { "chat/completions": "messages", responses: "messages", messages: "messages" };
+    const mapping = model => ({ sourceModelId: `claude-${model}-5.5`, canonicalModelId: `claude-${model}-5-5`, enabled: true, routes });
+    up.modelMappings = [mapping("haiku")];
+    const denied = await save(cfg);
+    assert.deepEqual([denied.status, denied.json.code], [409, "COPILOT_MODEL_NOT_ENABLED"]);
+    up.modelMappings = [mapping("sonnet")];
+    cfg.models.push({ id: "copilot-sonnet", canonicalModelId: "claude-sonnet-5-5",
+      selectedBinding: { channelId: up.channelId, sourceModelId: "claude-sonnet-5.5" } });
+    const saved = await save(cfg);
+    assert.equal(saved.status, 200, saved.text);
+    assert.deepEqual(status.discovery.models.find(model => model.id === "claude-sonnet-5.5").routes, routes);
+    const result = await ctx.publicRequest("/v1/responses", { method: "POST",
+      json: { model: "copilot-sonnet", input: "ping", max_output_tokens: 32 } });
+    assert.equal(result.status, 200, result.text);
+    assert.equal(result.json.model, "copilot-sonnet");
+    assert.equal(result.json.output[0].content[0].text, "pong");
+  });
+});
+
 test("offline Copilot: map HTTP Responses discovery to an existing GPT card and call the published alias", async () => {
   await withOfflineCopilot("vscode", async (ctx, { status, save }) => {
     const cfg = (await ctx.adminRequest("/admin/api/config")).json;

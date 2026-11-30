@@ -856,6 +856,26 @@ test("application retry keeps the draft and history rollback is on demand and re
   assert.equal(view.queryByRole("dialog"), null);
 });
 
+test("pending full JSON uses the editor review action without a competing floating save dock", async context => {
+  window.history.replaceState(null, "", "/admin/settings/json");
+  const { default: App } = await vite.ssrLoadModule("/admin-ui/src/App.jsx");
+  const config = { models: [], upstreams: [], server: { host: "localhost" } };
+  context.mock.method(globalThis, "fetch", async url => {
+    const path = new URL(url, "http://localhost").pathname;
+    if (path.endsWith("/config")) return Response.json(config);
+    if (path.endsWith("/runtime")) return Response.json({ runtime: {} });
+    if (path.endsWith("/pricing-library")) return Response.json({ items: [] });
+    if (path.endsWith("/stats") || path.endsWith("/caddy/status")) return Response.json({});
+    throw new Error(`Unexpected request ${url}`);
+  });
+  const view = testing.render(React.createElement(I18nProvider, null, React.createElement(App)));
+  const editor = await view.findByRole("textbox", { name: "Advanced JSON" });
+  testing.fireEvent.change(editor, { target: { value: JSON.stringify({ ...config, server: { host: "updated" } }) } });
+  assert.ok(!view.queryByRole("button", { name: "Review & Save" }));
+  testing.fireEvent.click(view.getByRole("button", { name: "Review & replace configuration" }));
+  assert.ok(testing.within(view.getByRole("dialog")).getByRole("button", { name: "Confirm replacement and save" }));
+});
+
 test("App allows reviewed canonical cleanup without editing unrelated settings", async context => {
   const { default: App } = await vite.ssrLoadModule("/admin-ui/src/App.jsx");
   const canonical = { models: [], upstreams: [], persistence: { compatibilityExport: { enabled: false } } };

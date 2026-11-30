@@ -1,5 +1,6 @@
-import { cloneJson, DEFAULT_UPSTREAM_TEMPLATE } from "../../utils.js";
-import { newCopilotChannel } from "../../copilot.js";
+import { cloneJson, computeConfigDiff, DEFAULT_UPSTREAM_TEMPLATE, summarizeConfigDiff } from "../../utils.js";
+import { isCopilotChannel, newCopilotChannel } from "../../copilot.js";
+import { validateMappingRows } from "../../../../src/channel-bindings.js";
 
 export const channelProviders = [
   { value: "azure-openai", label: "Azure" },
@@ -19,6 +20,34 @@ const AZURE_SPEECH_ROUTES = {
 
 export function channelProviderLabel(value) {
   return channelProviders.find(provider => provider.value === value)?.label || value;
+}
+
+export function renameChannel(config, index, name) {
+  const channel = config.upstreams[index];
+  if (channel.name === name) return;
+  for (const model of config.models || []) if (model.upstream === channel.name) model.upstream = name;
+  channel.name = name;
+}
+
+export function parseChannelJson(text, current, catalogIds, t) {
+  const channel = JSON.parse(text);
+  if (!channel || typeof channel !== "object" || Array.isArray(channel) || Array.isArray(channel.upstreams)) {
+    throw new Error(t("channel.jsonObjectRequired"));
+  }
+  const locked = isCopilotChannel(current) || isCopilotChannel(channel)
+    ? ["channelId", "provider", "baseUrl", "routes", "auth", "copilot"] : ["channelId"];
+  for (const key of locked) {
+    if (summarizeConfigDiff(computeConfigDiff({ [key]: current[key] }, { [key]: channel[key] }))) {
+      throw new Error(`${t("channel.jsonReadOnly")}: ${key}`);
+    }
+  }
+  for (const key of ["provider", "baseUrl", "status"]) {
+    if (channel[key] != null && typeof channel[key] !== "string") throw new Error(`${t("channel.jsonStringRequired")}: ${key}`);
+  }
+  if (JSON.stringify(channel.modelMappings) !== JSON.stringify(current.modelMappings)) {
+    validateMappingRows(channel.modelMappings, "modelMappings", catalogIds);
+  }
+  return channel;
 }
 
 export function createChannel(provider, channelId, name) {

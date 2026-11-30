@@ -2,6 +2,10 @@ function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+export function prefersAnthropicMessages(provider, interfaces) {
+  return typeof provider === "string" && provider.trim().toLowerCase() === "anthropic" && interfaces.includes("messages");
+}
+
 export function getModelCardOutputTokenParameter(request, profileName) {
   const parameter = request?.outputTokenParameter;
   if (parameter === undefined) return undefined;

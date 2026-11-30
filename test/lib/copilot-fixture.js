@@ -54,11 +54,18 @@ globalThis.fetch = async (target, options) => {
       return Response.json({ data: [
         { id: "original", supported_endpoints: ["/chat/completions"] }, { id: "not-approved", model_picker_enabled: false },
         { id: "gpt-6-luna", vendor: "OpenAI", model_picker_enabled: true, supported_endpoints: ["/responses", "ws:/responses"] },
-        { id: "gpt-6-sol", vendor: "OpenAI", model_picker_enabled: false, supported_endpoints: ["/responses", "ws:/responses"] }
+        { id: "gpt-6-sol", vendor: "OpenAI", model_picker_enabled: false, supported_endpoints: ["/responses", "ws:/responses"] },
+        { id: "claude-sonnet-5.5", vendor: "Anthropic", supported_endpoints: ["/chat/completions", "/v1/messages"] },
+        { id: "claude-haiku-5.5", vendor: "Anthropic", supported_endpoints: ["/chat/completions"] }
       ] });
     }
     expectHeaders(options, identity.inference);
     const body = JSON.parse(options.body);
+    if (url.pathname === "/v1/messages" && body.model === "claude-sonnet-5.5" && bearer === identity.bearer
+      && body.messages?.[0]?.content?.[0]?.text === "ping" && body.max_tokens === 32) {
+      return Response.json({ id: "msg-sonnet", type: "message", role: "assistant", model: body.model,
+        content: [{ type: "text", text: "pong" }], stop_reason: "end_turn", usage: { input_tokens: 2, output_tokens: 1 } });
+    }
     if (options.method === "POST" && url.pathname === "/v1/responses" && !url.search
       && body.model === "gpt-6-luna" && body.input === "ping" && bearer === identity.bearer) {
       return Response.json({ id: "resp-offline-luna", object: "response", model: body.model, status: "completed",
