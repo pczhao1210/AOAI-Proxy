@@ -164,6 +164,24 @@ git worktree add ../AOAI-Proxy-nextgen aoai-nextgen
 
 这样每个目录固定对应一个分支，避免来回切换时误判“为什么文件结构突然不一样”。
 
+## 远端历史改写后刷新本地仓库
+
+远端历史被改写（例如批量清理提交信息）后，`git pull --ff-only` 会因历史分叉而失败。在仓库根目录执行：
+
+```bash
+./git_refresh.sh            # 有未提交改动时会中止
+./git_refresh.sh --stash    # 先 stash 未提交改动（含未跟踪文件）
+./git_refresh.sh --gc       # 额外清理 reflog 并 gc，释放旧对象（保留 stash）
+```
+
+本地还没有该脚本时：
+
+```bash
+git fetch origin && git show origin/aoai-nextgen:git_refresh.sh | bash -s -- --stash
+```
+
+脚本会 fetch 并清理远端已删除的分支/tag，把 `aoai-nextgen`、`master` 重置到远端；按补丁内容判断本地独有提交，保存到 `refresh-backup/<分支>-<时间>` 并打印 `git cherry-pick` 命令；上游已删除且无独有提交的本地分支会被删除。确认无误后可手动删除 `refresh-backup/*` 分支。
+
 ## 推荐日常检查清单
 
 每天开始工作前，执行：
