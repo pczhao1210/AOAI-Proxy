@@ -26,6 +26,29 @@ async function bounded(promise, message) {
   })]);
 }
 
+test("cold dashboard reads do not create or migrate the runtime schema", gate, async t => {
+  assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(new URL(databaseUrl).hostname));
+  const schema = `cold_read_${process.pid}_${Date.now()}`;
+  const previous = process.env.RUNTIME_DB_CONNECTION_STRING;
+  process.env.RUNTIME_DB_CONNECTION_STRING = databaseUrl;
+  const admin = new pg.Pool({ connectionString: databaseUrl });
+  t.after(async () => {
+    await closeSharedPostgresPools();
+    await admin.query(`DROP SCHEMA IF EXISTS ${quoteIdentifier(schema, "test schema")} CASCADE`);
+    await admin.end();
+    if (previous === undefined) delete process.env.RUNTIME_DB_CONNECTION_STRING;
+    else process.env.RUNTIME_DB_CONNECTION_STRING = previous;
+  });
+  const config = { persistence: { configStore: { mode: "database" } },
+    observability: { runtimeStore: { schema } }, apiKeys: [{ id: schema }] };
+  const stats = await store.getRuntimeStatsSnapshot(config, {}, { readOnly: true });
+  const governance = await getGovernanceSnapshot(config, { readOnly: true });
+  assert.equal((await admin.query("SELECT to_regnamespace($1) AS name", [schema])).rows[0].name, null);
+  assert.equal(stats.snapshot.source, "memory");
+  assert.equal(stats.snapshot.partial, true);
+  assert.equal(governance.keys.find(key => key.keyId === schema).runtime.known, false);
+});
+
 test("slow read-only statistics do not block writers, reset fencing or cold-key admission", gate, async t => {
   assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(new URL(databaseUrl).hostname));
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aoai-runtime-read-"));

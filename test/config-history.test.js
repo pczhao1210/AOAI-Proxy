@@ -5,6 +5,31 @@ import path from "node:path";
 import test from "node:test";
 import { REDACTED_SECRET_VALUE, redactConfigSecrets, restoreHistorySecrets } from "../src/admin-config.js";
 import { applyConfigurationStages } from "../src/config-application.js";
+import { withTestContext } from "./lib/harness.js";
+
+test("a stage retry after a manual file edit never writes the new revision into the previous history entry", async () => {
+  await withTestContext(async ctx => {
+    const headers = { "x-aoai-admin-csrf": "1" };
+    const save = await ctx.adminRequest("/admin/api/config", { method: "PUT", headers, json: await ctx.readConfigFile() });
+    assert.equal(save.status, 200, save.text);
+    const latest = async () => (await ctx.adminRequest("/admin/api/config/history")).json.items[0];
+    const saved = await latest();
+    const file = await ctx.readConfigFile();
+    file.models[0].displayName = "Manual edit";
+    await fs.writeFile(ctx.configPath, JSON.stringify(file));
+    const reload = await ctx.adminRequest("/admin/api/reload", { method: "POST", headers });
+    assert.equal(reload.status, 200, reload.text);
+    assert.notEqual(reload.headers.get("etag"), save.headers.get("etag"));
+    const retry = await ctx.adminRequest("/admin/api/config/apply", {
+      method: "POST", headers: { ...headers, "if-match": reload.headers.get("etag") }, json: { stage: "proxy" }
+    });
+    assert.equal(retry.status, 200, retry.text);
+    assert.equal(retry.json.apply.proxy.revision, reload.json.apply.proxy.revision);
+    assert.deepEqual(await latest(), saved);
+    const runtime = (await ctx.adminRequest("/admin/api/runtime")).json.runtime;
+    assert.equal(runtime.persistence.historyEntryId, null);
+  });
+});
 
 test("file history retains twelve redacted revisions and application outcomes", async t => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aoai-history-"));

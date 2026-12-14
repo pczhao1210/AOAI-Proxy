@@ -6,7 +6,7 @@ import { appendStructuredLog } from "./logs.js";
 import { buildPostgresPoolOptions, getSharedPostgresPool, probePostgresConnection, quoteIdentifier } from "./postgres.js";
 import { parsePersistenceMode } from "./persistence-mode.js";
 import { writeFileAtomic as writeLocalConfigText } from "./atomic-file.js";
-import { appendHistory, createHistoryEntry, includeCurrentHistory, parseConfigHistory } from "./config-history.js";
+import { appendHistory, configurationRevision, createHistoryEntry, includeCurrentHistory, parseConfigHistory } from "./config-history.js";
 
 const DEFAULT_PERSISTENCE_MODE = "file";
 const DEFAULT_LOCAL_CONFIG_PATH = "./config/config.json";
@@ -232,6 +232,21 @@ function historyPath(settings) {
 async function readLocalHistory(settings) {
   const text = await tryReadLocalConfigText(historyPath(settings));
   return text === null ? [] : parseConfigHistory(JSON.parse(text));
+}
+
+function trackLoadedHistory(history, text) {
+  const entry = history?.at(-1);
+  const matches = entry && entry.revision === configurationRevision(JSON.parse(text));
+  updatePersistenceState({ historyEntryId: matches ? entry.id : null, historyError: null });
+}
+
+async function trackLocalHistory(settings, text) {
+  try {
+    trackLoadedHistory(await readLocalHistory(settings), text);
+  } catch (error) {
+    updatePersistenceState({ historyEntryId: null, historyError: snapshotError(error) });
+    emitPersistenceEvent("warn", "persistence.history_read_failed", { target: historyPath(settings), failureReason: error.message });
+  }
 }
 
 async function writeLocalHistory(settings, history) {
@@ -565,7 +580,7 @@ async function readPersistedConfigTextInternal({ validate, discardPending = fals
       if (localText != null) {
         await validate?.(localText);
         databaseBaseline = pending.baseline;
-        updatePersistenceState({ historyEntryId: pending.history?.at(-1)?.id || null });
+        trackLoadedHistory(pending.history, localText);
         markDatabaseDegraded(settings, null, { pendingDatabaseSync: true });
         emitPersistenceEvent("warn", "startup.persistence_database_sync_pending", {
           target: describeDatabaseTarget(settings),
@@ -589,6 +604,7 @@ async function readPersistedConfigTextInternal({ validate, discardPending = fals
         const localText = await readLocalCacheText(settings);
         if (localText != null) {
           await validate?.(localText);
+          await trackLocalHistory(settings, localText);
           if (databaseBaseline?.target !== databaseTargetId(settings)) {
             databaseBaseline = { target: databaseTargetId(settings), known: false };
           }
@@ -617,13 +633,14 @@ async function readPersistedConfigTextInternal({ validate, discardPending = fals
       await clearDatabasePendingSyncMarker(settings);
     }
     databaseBaseline = record.baseline;
-    updatePersistenceState({ historyEntryId: record.history.at(-1)?.id || null });
+    trackLoadedHistory(record.history, text);
     markDatabaseReady(settings, discardPending ? "discard_pending" : "read");
     return text;
   }
 
   const text = await readPrimaryLocalConfigText(settings);
   await validate?.(text);
+  await trackLocalHistory(settings, text);
   return text;
 }
 
@@ -720,6 +737,7 @@ export async function readConfigHistory() {
 export function recordConfigHistoryApply(id, apply) {
   return serializePersistenceOperation(async () => {
     if (!id) return;
+    const revision = apply.proxy?.revision ?? apply.caddy?.revision;
     const settings = await resolveBootstrapSettings();
     const pending = settings.configStoreMode === "database" ? await readDatabasePendingSyncMarker(settings) : null;
     if (settings.configStoreMode === "database" && !pending) {
@@ -730,10 +748,13 @@ export function recordConfigHistoryApply(id, apply) {
           SELECT jsonb_agg(CASE WHEN item->>'id' = $2 THEN jsonb_set(item, '{apply}', $3::jsonb) ELSE item END ORDER BY position)
           FROM jsonb_array_elements(history_json) WITH ORDINALITY AS entries(item, position)
         ) WHERE config_key = $1 AND history_json @> $4::jsonb
-      `, [settings.database.configKey, id, JSON.stringify(apply), JSON.stringify([{ id }])]);
+      `, [settings.database.configKey, id, JSON.stringify(apply), JSON.stringify([{ id, revision }])]);
       return;
     }
-    const history = (pending?.history || await readLocalHistory(settings)).map(entry => entry.id === id ? { ...entry, apply } : entry);
+    const history = pending?.history || await readLocalHistory(settings);
+    const entry = history.find(item => item.id === id && (!revision || revision === item.revision));
+    if (!entry) return;
+    entry.apply = apply;
     if (pending?.text) await writeDatabasePendingSyncMarker(settings, pending.baseline, pending.text, history);
     await writeLocalHistory(settings, history);
   });

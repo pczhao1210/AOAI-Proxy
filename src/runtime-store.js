@@ -506,8 +506,7 @@ function getRuntimeStorePool(settings) {
   return getSharedPostgresPool(settings.poolOptions);
 }
 
-async function withRuntimeReadSnapshot(settings, read, { ensureTables = true } = {}) {
-  if (ensureTables) await serializeDatabaseOperation(() => ensureRuntimeTables(settings));
+async function withRuntimeReadSnapshot(settings, read) {
   const pool = getSharedPostgresPool({
     ...settings.poolOptions, max: 2, min: 0, connectionTimeoutMillis: 3000
   }, "runtime-reader");
@@ -1035,7 +1034,9 @@ function buildRollupRows(events, modelsResetAt) {
         }
       }
       if (event.modelId && event.actualModelId && includeModel) {
-        addRollupRow(rows, grain, bucketStart, "actual_model", event.modelId, event.actualModelId, delta);
+        // The actual model is resolved at settlement, not when the public request is admitted.
+        addRollupRow(rows, grain, bucketStart, "actual_model", event.modelId, event.actualModelId,
+          { ...delta, requests: event.eventType === "usage" ? 1 : 0 });
       }
       if (event.eventType === "blocked" && event.blockedReason) {
         addRollupRow(rows, grain, bucketStart, "blocked_reason", event.blockedReason, "", delta);
@@ -1572,7 +1573,7 @@ export async function readRuntimeOperations(config, filters = {}) {
     const { rows } = await withRuntimeReadSnapshot(settings, client => client.query(
       `SELECT event_uid, occurred_at, signal_name, payload FROM ${schemaName}.${eventsTableName}
        WHERE ${clauses.join(" AND ")} ORDER BY occurred_at DESC, event_id DESC LIMIT $${values.push(limit + 1)}`, values
-    ), { ensureTables: false });
+    ));
     if (generation !== runtimeConfigGeneration) return { ...base, persistence: "unavailable" };
     const items = rows.slice(0, limit).flatMap(row => {
       const payload = operationFields({ ...row.payload, event: row.signal_name, eventUid: row.event_uid }, config);

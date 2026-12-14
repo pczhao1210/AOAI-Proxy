@@ -798,7 +798,7 @@ function mockStatisticsDatabase() {
         assert.deepEqual(before.perModel["tier-model"].billingTiers.map(row => [row.tier.id, row.requests]),
           [["base", 3], ["long", 1], ["short <=272K", 1], [undefined, 1]]);
         assert.equal(before.perModel["tier-model"].requests, 1);
-        assert.equal(before.perModel["tier-model"].actualModels["actual-model"].requests, 1);
+        assert.equal(before.perModel["tier-model"].actualModels["actual-model"].requests, 5);
         assert.equal(before.perModel.voice.billingTiers[0].requests, 1);
         assert.equal(before.perModel.voice.billingTiers[0].tier.kind, "unknown");
         assert.equal(before.perModel.voice.billingTiers[0].estimatedCostAmount, 2);
@@ -881,7 +881,7 @@ function mockStatisticsDatabase() {
         assert.equal(flushed.perModel["tier-model"].promptTokens, 3);
         assert.equal(flushed.perModel["tier-model"].billingTiers[0].requests, 1);
         assert.equal(flushed.perModel["tier-model"].requests, 0);
-        assert.equal(flushed.perModel["tier-model"].actualModels["actual-model"].requests, 0);
+        assert.equal(flushed.perModel["tier-model"].actualModels["actual-model"].requests, 1);
         assert.equal(getStats().perModel["tier-model"].promptTokens, 3);
         assert.equal(flushed.perModel.voice, undefined);
         assert.equal(flushed.totals.totalTokens, before.totals.totalTokens + 19);

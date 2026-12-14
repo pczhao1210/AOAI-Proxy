@@ -136,6 +136,10 @@ test("PostgreSQL and memory reconcile; replay, legacy retained rollups and reset
     const all = await getRuntimeStatsSnapshot(config, getStats(), { readOnly: true });
     assert.deepEqual(metrics(all.canonicalModels[0]), metrics((await getRuntimeStatsSnapshot(offline, getStats())).canonicalModels[0]));
     assert.equal(all.perModel["alias-one"].requests, 3);
+    const settled = stats => stats.perModel["alias-one"].actualModels["reported-model"].requests;
+    assert.equal(settled(all), 3);
+    assert.equal(settled(all), settled(getStats()));
+    assert.equal(settled(scoped), 2);
     assert.equal(all.canonicalModels.length, 1);
     const counters = await pool.query(`SELECT SUM(requests)::int requests, SUM(errors)::int errors,
       SUM(channel_settlements)::int settlements FROM ${schema}.runtime_rollups WHERE scope_type='channel_detail'`);
@@ -146,6 +150,7 @@ test("PostgreSQL and memory reconcile; replay, legacy retained rollups and reset
     await pool.query(`DELETE FROM ${schema}.runtime_events`);
     await pool.query(`DELETE FROM ${schema}.runtime_rollups WHERE scope_type='channel_detail' AND channel_detail->1->>'modelId'='alias-two'`);
     const legacy = await getRuntimeStatsSnapshot(config, getStats(), { readOnly: true });
+    assert.equal(settled(legacy), 3);
     const unknown = legacy.canonicalModels.find(row => row.canonicalModelId === null);
     assert.deepEqual([unknown.requests, unknown.promptTokens, unknown.channels[0].channelId, unknown.unknownCostRequests], [2, 8100, null, null]);
     assert.equal(legacy.canonicalModels.reduce((sum, row) => sum + row.totalTokens, 0), all.totals.totalTokens);

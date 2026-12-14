@@ -127,7 +127,9 @@ test("failed runtime flushes retry automatically without another incoming reques
   store.recordRuntimeUsage(config, { keyId: "key", modelId: "model", estimatedCostAmount: 1 });
   await store.flushRuntimeEvents();
   const deadline = Date.now() + 2000;
-  while (Date.now() < deadline && !db.rollups.length) await new Promise(r => setTimeout(r, 20));
+  // Rollups become visible before the retry finishes acknowledging the spool on disk.
+  while (Date.now() < deadline && !store.getRuntimeStoreInfo(config).lastSuccessTs) await new Promise(r => setTimeout(r, 20));
+  assert.equal(store.getRuntimeStoreInfo(config).persistedEventCount, 0);
   assert.equal(db.rollups.find(r => r.grain === "daily" && r.scope_type === "global")?.estimated_cost_amount, 1);
   assert.equal(db.events.length, 1);
 });
