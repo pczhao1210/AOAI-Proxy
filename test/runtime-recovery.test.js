@@ -398,6 +398,23 @@ test("failed budget hydration retries after recovery without resetting in-flight
   assert.equal(snapshot.keys.find(item => item.keyId === key.id).runtime.currentConcurrent, 0);
 });
 
+test("changing budget period restores that period's historical spend before admission", async t => {
+  const starts = [];
+  const config = await setup(t, runtimeStore, async (sql, values) => {
+    if (!sql.includes("FROM unnest($1::text[]")) return { rows: [] };
+    starts.push(values[2][0]);
+    return { rows: [{ key_id: "switch-period", budget_spent_amount: starts.length === 1 ? 0.5 : 3 }] };
+  });
+  const admit = windowType => acquireRequestGovernance(config, {
+    keyId: "switch-period", apiKey: { budget: { limitAmount: 1, windowType } }
+  }, { id: "test" }, Date.parse("2026-11-15T10:00:00Z"));
+  const first = await admit("daily");
+  assert.equal(first.ok, true);
+  first.lease.release();
+  assert.equal((await admit("monthly")).code, "KEY_BUDGET_EXCEEDED");
+  assert.deepEqual(starts, ["2026-11-15T00:00:00.000Z", "2026-11-01T00:00:00.000Z"]);
+});
+
 test("unmetered keys remain available during hydration failure with local concurrency enforced", async t => {
   const config = await setup(t, runtimeStore, async sql => {
     if (sql.includes("FROM unnest($1::text[]")) throw new Error("Database temporarily unavailable");

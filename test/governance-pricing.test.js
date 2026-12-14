@@ -1,11 +1,43 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recordGovernanceUsage } from "../src/governance.js";
+import { acquireRequestGovernance, getGovernanceSnapshot, recordGovernanceMediaUsage, recordGovernanceUsage } from "../src/governance.js";
 
 const ROUTER = { id: "model-router", targetModel: "model-router", pricingRef: "model-router" };
 const ACTUAL = { id: "gpt-4o", targetModel: "gpt-4o", pricingRef: "gpt-4o" };
 const USAGE = { prompt_tokens: 1000, completion_tokens: 1000 };
 let consumerIndex = 0;
+
+test("settlement after a budget policy change preserves the new window and the request's original price", async t => {
+  const now = Date.parse("2026-10-14T10:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  const keyId = "hot-budget";
+  const make = (windowType, price) => {
+    const apiKey = { id: keyId, budget: { limitAmount: 1, windowType } };
+    const model = { id: "sample", pricing: { inputPer1kTokens: price, outputPer1kTokens: 1 } };
+    return { config: { models: [model], apiKeys: [apiKey] }, consumer: { keyId, apiKey }, model };
+  };
+  const old = make("monthly", 3);
+  const current = make("daily", 1);
+  const admit = ({ config, consumer, model }) => acquireRequestGovernance(config, consumer, model);
+  const settle = ({ config, consumer, model }, prompt_tokens) =>
+    recordGovernanceUsage(config, consumer, model, { prompt_tokens, completion_tokens: 0 });
+  const pending = await admit(old);
+  settle(old, 100);
+  const next = await admit(current);
+  assert.equal(next.ok, true);
+  settle(current, 1200);
+  next.lease.release();
+  assert.equal((await admit(current)).code, "KEY_BUDGET_EXCEEDED");
+  settle(old, 100);
+  pending.lease.release();
+  recordGovernanceMediaUsage(old.config, old.consumer, { knownCostAmounts: { USD: 0.2 }, costStatus: "priced" });
+  const snapshot = await getGovernanceSnapshot(current.config, { readOnly: true });
+  const { budgetWindow } = snapshot.keys[0].runtime;
+  assert.equal(budgetWindow.key, "2026-10-14");
+  assert.equal(budgetWindow.requests, 4);
+  assert.equal(budgetWindow.spentAmount, 2);
+  assert.equal((await admit(current)).code, "KEY_BUDGET_EXCEEDED");
+});
 
 function calculateCost(models, actualModelName, access = {}) {
   consumerIndex += 1;

@@ -90,6 +90,7 @@ Copilot 渠道只承接经连接发现并勾选的文本协议。已识别的 `/
 ### 2.4 当前已知边界
 
 - 请求发往上游时会把公开模型 ID 替换为目标部署名；成功 JSON 与 SSE 响应会把 `model`、`response.model` 或 `message.model` 恢复为公开模型 ID，上游模型名只用于日志、usage 与计价观测。
+- 路由和模型的嵌套默认参数按请求复制，单次归一化不修改后续请求的默认值。跨协议 JSON 转换要求有效的源结果结构：Chat 必须有首个结果消息和结束原因，Messages 必须有内容数组和结束原因，Responses 必须有输出数组。缺失时即使宽松模式也返回 502；显式空数组与缺失字段不同。
 - Chat 转 Messages 时，`stop` 映射为 `stop_sequences`（单个字符串规范化为单元素数组），`top_p` 与 `top_k` 保留为同名控制字段；Messages 转 Chat 时执行反向 stop 映射。Responses 请求中的 `stop` 扩展字段转 Messages 时同样规范化为数组。
 - Chat 的 `parallel_tool_calls: false` 与 Responses 的 `parallel_tool_calls: false` 转 Messages 时映射为 `tool_choice.disable_parallel_tool_use: true`：未显式提供 `tool_choice` 且存在工具时补 `{ "type": "auto" }`；`tool_choice` 为 `none` 或没有工具时不生成；`true` 为 Messages 默认行为，不转发。`parallel_tool_calls` 本身不会出现在 Messages 请求体中。Messages 转 Chat 时 `disable_parallel_tool_use` 仍按有损字段处理。
 - Chat 转 Responses 时保留 `top_p`；`stop`、`top_k` 等 Responses 无对应字段的控制项仍按有损策略处理。
@@ -1369,7 +1370,7 @@ Foundry Claude 的 cache control 应只保留：
 - 上游支持的 TTL，例如 `5m` 或 `1h`；
 - 明确支持的字段。
 
-未知字段或错误 placement 可以清理，但应保留观测记录。跨协议路径则应直接拒绝 cache control，而不是清洗后转换。
+清洗只处理协议包裹层和内容块；工具 `input_schema` 和 `tool_use.input` 中即使有同名 `cache_control`，也作为业务数据保留。跨协议路径按有损转换策略处理无法表达的缓存控制。
 
 ---
 

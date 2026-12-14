@@ -85,13 +85,13 @@ test("cache policy keeps supported locations and TTLs while preserving signed th
   assert.equal(applyAnthropicBodyCompatibility(body, {}, "public-model", {}, descriptor), null);
   assert.deepEqual(body.cache_control, { type: "ephemeral", ttl: "5m" });
   assert.deepEqual(body.tools[0].cache_control, { type: "ephemeral", ttl: "1h" });
-  assert.deepEqual(body.tools[0].input_schema, {});
+  assert.deepEqual(body.tools[0].input_schema, { cache_control: cache });
   assert.deepEqual(body.system[0].cache_control, { type: "ephemeral" });
   const content = body.messages[0].content;
   assert.deepEqual(content[0].cache_control, { type: "ephemeral", ttl: "5m" });
   assert.deepEqual(content[1], { type: "thinking", thinking: "native reasoning", signature: "signed-value" });
   assert.deepEqual(content[2], { type: "redacted_thinking", data: "redacted-state" });
-  assert.deepEqual(content[3], { type: "tool_use", id: "tool-id", name: "lookup", input: {}, cache_control: { type: "ephemeral", ttl: "5m" } });
+  assert.deepEqual(content[3], { type: "tool_use", id: "tool-id", name: "lookup", input: { cache_control: cache }, cache_control: { type: "ephemeral", ttl: "5m" } });
 });
 
 test("cache sanitization rejects only the existing malformed cache metadata and empty text cases", () => {

@@ -37,6 +37,27 @@ test("optional null controls retain legacy cleanup while Responses explicit null
   assert.deepEqual(sanitizeRequestBody(controls, { preserveNull: true }), controls);
 });
 
+test("Responses normalization cannot write request effort into nested route or model defaults", async () => {
+  await withTestContext(async ctx => {
+    for (const model of ["gpt-5-mini", "gpt-5.6-luna"]) {
+      for (const effort of ["high", undefined, "low"]) {
+        const result = await ctx.publicRequest("/v1/responses", {
+          method: "POST", json: { model, input: "test", reasoning_effort: effort }
+        });
+        assert.equal(result.status, 200, result.text);
+        const sent = ctx.getUpstreamRequest();
+        assert.ok(sent.url.endsWith("/responses"));
+        assert.deepEqual(sent.body.reasoning, {
+          summary: model === "gpt-5-mini" ? "auto" : "brief", ...(effort && { effort })
+        });
+      }
+    }
+  }, { configureConfig(config) {
+    config.routing = { routeProfiles: { responses: { defaultParams: { reasoning: { summary: "brief" } } } } };
+    config.models[0].defaultParams = { reasoning: { summary: "auto" } };
+  } });
+});
+
 test("native JSON/SSE keeps client placeholder adaptation while preserving text and schemas", async t => {
   await withTestContext(async ctx => {
     for (const [route, model, data] of [
@@ -49,8 +70,14 @@ test("native JSON/SSE keeps client placeholder adaptation while preserving text 
         tools: [{ type: "function", name: "fn", description: "test", parameters: schema }]
       }],
       ["messages", "claude-native", {
-        max_tokens: 32, system: "undefined", messages: [{ role: "user", content: [{ type: "text", text: "[undefined]" }] }],
-        tools: [{ name: "fn", description: "test", input_schema: schema }]
+        max_tokens: 32, system: "undefined", messages: [
+          { role: "user", content: [{ type: "text", text: "[undefined]" }] },
+          { role: "assistant", content: [{ type: "tool_use", id: "call", name: "fn", input: { cache_control: "ordinary data" } }] },
+          { role: "user", content: [{ type: "tool_result", tool_use_id: "call", content: "done" }] }
+        ],
+        tools: [{ name: "fn", description: "test", input_schema: {
+          ...schema, properties: { ...schema.properties, cache_control: { type: "string" } }, required: ["cache_control"]
+        } }]
       }]
     ]) {
       for (const stream of [false, true]) await t.test(`${route} native ${stream ? "SSE" : "JSON"}`, async () => {

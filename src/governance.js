@@ -67,34 +67,20 @@ function getBudgetWindowStart(windowType, now) {
 }
 
 function getBudgetWindowKey(windowType, now) {
-  const date = new Date(now);
-  const year = date.getUTCFullYear();
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
-  if (windowType === "daily") {
-    return `${year}-${month}-${day}`;
-  }
-  if (windowType === "weekly") {
-    const dayOfWeek = date.getUTCDay() || 7;
-    const monday = new Date(Date.UTC(year, date.getUTCMonth(), date.getUTCDate() - dayOfWeek + 1));
-    const mondayYear = monday.getUTCFullYear();
-    const mondayMonth = String(monday.getUTCMonth() + 1).padStart(2, "0");
-    const mondayDay = String(monday.getUTCDate()).padStart(2, "0");
-    return `${mondayYear}-${mondayMonth}-${mondayDay}`;
-  }
-  return `${year}-${month}`;
+  return toIsoString(getBudgetWindowStart(windowType, now)).slice(0, windowType === "monthly" ? 7 : 10);
 }
 
-function buildBudgetWindow(settings, now) {
+function buildBudgetWindow(windowType, now) {
   return {
-    key: getBudgetWindowKey(settings.windowType, now),
-    startedAt: toIsoString(getBudgetWindowStart(settings.windowType, now)),
+    key: getBudgetWindowKey(windowType, now),
+    startedAt: toIsoString(getBudgetWindowStart(windowType, now)),
     requests: 0,
     promptTokens: 0,
     completionTokens: 0,
     totalTokens: 0,
     cachedTokens: 0,
     spentAmount: 0,
+    mediaUnknownCostRequests: 0,
     textUnknownCostRequests: 0,
     blockedRequests: 0,
     softLimitReached: false,
@@ -120,7 +106,8 @@ function createKeyRuntime(keyId) {
       hydrationPromise: null,
       hydrationRetryAt: 0,
       rateWindow: buildRateWindow(Date.now()),
-      budgetWindow: buildBudgetWindow({ windowType: "monthly" }, Date.now())
+      budgetWindows: {},
+      budgetWindow: buildBudgetWindow("monthly", Date.now())
   };
 }
 
@@ -144,6 +131,8 @@ async function hydrateRuntimeStateIfNeeded(config, consumer, runtime, rateLimitS
             snapshot = { ...runtime, rateWindow: { ...runtime.rateWindow }, budgetWindow: { ...runtime.budgetWindow } };
           }
         });
+      if (runtime.budgetSettings.windowType !== budgetSettings.windowType
+        || runtime.rateLimitSettings.windowSeconds !== rateLimitSettings.windowSeconds) return false;
       // Storage serializes and drains writes before the snapshot callback. Any
       // settlement during the subsequent read is not in that DB snapshot yet.
       const merge = (stored, current, before = current, normalize = toNonNegativeInteger) => (
@@ -238,10 +227,39 @@ function resetRateWindowIfNeeded(runtime, settings, now) {
   }
 }
 
-function resetBudgetWindowIfNeeded(runtime, settings, now) {
-  const nextKey = getBudgetWindowKey(settings.windowType, now);
-  if (!runtime.budgetWindow || runtime.budgetWindow.key !== nextKey) {
-    runtime.budgetWindow = buildBudgetWindow(settings, now);
+function selectGovernanceWindows(runtime, rateLimit, budget, now) {
+  if (runtime.budgetSettings?.windowType !== budget.windowType
+    || runtime.rateLimitSettings?.windowSeconds !== rateLimit.windowSeconds) {
+    runtime.hydratedAt = "";
+    runtime.hydrationRetryAt = 0;
+  }
+  runtime.rateLimitSettings = rateLimit;
+  runtime.budgetSettings = budget;
+  resetRateWindowIfNeeded(runtime, rateLimit, now);
+  // Keep one local balance per supported calendar period, not one per configuration revision.
+  if (runtime.budgetWindows.daily?.key !== getBudgetWindowKey("daily", now)) {
+    for (const type of ["daily", "weekly", "monthly"]) {
+      if (runtime.budgetWindows[type]?.key !== getBudgetWindowKey(type, now)) {
+        runtime.budgetWindows[type] = buildBudgetWindow(type, now);
+      }
+    }
+  }
+  runtime.budgetWindow = runtime.budgetWindows[budget.windowType] || runtime.budgetWindows.monthly;
+}
+
+function addSettledUsage(runtime, config, consumer, usage, unknownField, now) {
+  // Late settlements retain their price snapshot but must not select an obsolete admission policy.
+  selectGovernanceWindows(runtime, runtime.rateLimitSettings || getRateLimitSettings(config, consumer.apiKey),
+    runtime.budgetSettings || getBudgetSettings(config, consumer.apiKey), now);
+  runtime.lastSeenAt = toIsoString(now);
+  const windows = Object.values(runtime.budgetWindows);
+  for (const window of [runtime.rateWindow, ...windows]) {
+    for (const field of ["promptTokens", "completionTokens", "totalTokens", "cachedTokens"]) window[field] += usage[field];
+  }
+  for (const window of windows) {
+    window.requests += 1;
+    window.spentAmount += usage.amount;
+    if (unknownField) window[unknownField] = (window[unknownField] || 0) + 1;
   }
 }
 
@@ -399,7 +417,7 @@ function markBlocked(runtime, reason, now) {
   runtime.lastBlockedAt = toIsoString(now);
   runtime.lastBlockedReason = reason;
   runtime.rateWindow.blockedRequests += 1;
-  runtime.budgetWindow.blockedRequests += 1;
+  for (const window of Object.values(runtime.budgetWindows)) window.blockedRequests += 1;
 }
 
 function emitBudgetWarning(config, event, fields = {}) {
@@ -533,8 +551,7 @@ export async function acquireRequestGovernance(config, consumer, model, now = Da
 
   const rateLimitSettings = getRateLimitSettings(config, consumer.apiKey);
   const budgetSettings = getBudgetSettings(config, consumer.apiKey);
-  resetRateWindowIfNeeded(runtime, rateLimitSettings, now);
-  resetBudgetWindowIfNeeded(runtime, budgetSettings, now);
+  selectGovernanceWindows(runtime, rateLimitSettings, budgetSettings, now);
   const hydrated = await hydrateRuntimeStateIfNeeded(config, consumer, runtime, rateLimitSettings, budgetSettings, now);
   const requiresHistory = rateLimitSettings.rpm > 0 || rateLimitSettings.tpm > 0
     || (budgetSettings.enabled && budgetSettings.limitAmount > 0 && budgetSettings.hardLimitAction === "block");
@@ -653,15 +670,7 @@ export function recordGovernanceMediaUsage(config, consumer, usage, now = Date.n
   const result = { ...totals, amount: Number.isFinite(amount) && amount >= 0 ? amount : 0, currency: budgetSettings.currency };
   if (!consumer?.keyId) return result;
   const runtime = ensureKeyRuntime(consumer.keyId);
-  resetRateWindowIfNeeded(runtime, getRateLimitSettings(config, consumer.apiKey), now);
-  resetBudgetWindowIfNeeded(runtime, budgetSettings, now);
-  runtime.lastSeenAt = toIsoString(now);
-  for (const window of [runtime.rateWindow, runtime.budgetWindow]) {
-    for (const field of ["promptTokens", "completionTokens", "totalTokens", "cachedTokens"]) window[field] += totals[field];
-  }
-  runtime.budgetWindow.requests += 1;
-  runtime.budgetWindow.spentAmount += result.amount;
-  runtime.budgetWindow.mediaUnknownCostRequests = (runtime.budgetWindow.mediaUnknownCostRequests || 0) + (usage.costStatus === "priced" ? 0 : 1);
+  addSettledUsage(runtime, config, consumer, result, usage.costStatus !== "priced" && "mediaUnknownCostRequests", now);
   return result;
 }
 
@@ -682,26 +691,10 @@ export function recordGovernanceUsage(config, consumer, model, usage, now = Date
     };
   }
   const runtime = ensureKeyRuntime(consumer.keyId);
-  const rateLimitSettings = getRateLimitSettings(config, consumer.apiKey);
-  const budgetSettings = getBudgetSettings(config, consumer.apiKey);
-  resetRateWindowIfNeeded(runtime, rateLimitSettings, now);
-  resetBudgetWindowIfNeeded(runtime, budgetSettings, now);
-
   const usageCost = estimateUsageCost(config, model, usage, actualModelName, metadata);
-  runtime.lastSeenAt = toIsoString(now);
-  runtime.rateWindow.promptTokens += usageCost.promptTokens;
-  runtime.rateWindow.completionTokens += usageCost.completionTokens;
-  runtime.rateWindow.totalTokens += usageCost.totalTokens;
-  runtime.rateWindow.cachedTokens += usageCost.cachedTokens;
-
-  runtime.budgetWindow.requests += 1;
-  runtime.budgetWindow.promptTokens += usageCost.promptTokens;
-  runtime.budgetWindow.completionTokens += usageCost.completionTokens;
-  runtime.budgetWindow.totalTokens += usageCost.totalTokens;
-  runtime.budgetWindow.cachedTokens += usageCost.cachedTokens;
-  runtime.budgetWindow.spentAmount += usageCost.amount;
+  addSettledUsage(runtime, config, consumer, usageCost, usageCost.costStatus !== "priced" && "textUnknownCostRequests", now);
+  const budgetSettings = runtime.budgetSettings;
   if (usageCost.costStatus !== "priced") {
-    runtime.budgetWindow.textUnknownCostRequests += 1;
     appendStructuredLog("warn", {
       source: "governance",
       event: "governance.text_cost_incomplete",
@@ -792,14 +785,13 @@ export async function getGovernanceSnapshot(config, { readOnly = false } = {}) {
     let runtime = readOnly ? readOnlyRuntimes.get(keyId) : ensureKeyRuntime(keyId);
     if (!runtime) {
       const current = governanceState.perKey.get(keyId) || createKeyRuntime(keyId);
-      runtime = { ...current, rateWindow: { ...current.rateWindow }, budgetWindow: { ...current.budgetWindow }, hydrationPromise: null };
+      runtime = { ...current, rateWindow: { ...current.rateWindow }, budgetWindows: structuredClone(current.budgetWindows), hydrationPromise: null };
       readOnlyRuntimes.set(keyId, runtime);
     }
     const consumer = { keyId, displayName: apiKey?.displayName || keyId, apiKey };
     const rateLimit = getRateLimitSettings(config, apiKey);
     const budget = getBudgetSettings(config, apiKey);
-    resetRateWindowIfNeeded(runtime, rateLimit, now);
-    resetBudgetWindowIfNeeded(runtime, budget, now);
+    selectGovernanceWindows(runtime, rateLimit, budget, now);
     hydrationEntries.push({ consumer, runtime, rateLimit, budget });
   }
 

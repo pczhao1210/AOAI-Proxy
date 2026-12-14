@@ -1108,35 +1108,56 @@ function validateChatPayload(payload, context) {
   return null;
 }
 
+function validateFinalResult(payload, context) {
+  const invalid = (path, type, reason) => createShimCompatibilityIssue({
+    ...context, path, type, reason, requiredRejection: true
+  });
+  if (context.sourceProtocol === "responses") {
+    if (!Array.isArray(payload?.output)) {
+      return invalid("output", payload?.output === undefined ? "missing" : typeof payload.output,
+        "upstream response is not a Responses object with an output array");
+    }
+  } else if (context.sourceProtocol === "messages") {
+    if (!Array.isArray(payload?.content)) return invalid("content", "missing_content", "a final Messages response requires a content array");
+    if (typeof payload.stop_reason !== "string" || !payload.stop_reason.trim()) {
+      return invalid("stop_reason", "unknown", "a final Messages response requires a stop reason");
+    }
+  } else {
+    if (!Array.isArray(payload?.choices) || !payload.choices.length) {
+      return invalid("choices", "missing_choice", "a final Chat response requires a completion choice");
+    }
+    const choice = payload.choices[0];
+    const message = choice?.message;
+    if (!message || typeof message !== "object" || Array.isArray(message)
+      || !["content", "tool_calls", "function_call", "refusal", "audio", "reasoning_content"].some(field => Object.hasOwn(message, field))) {
+      return invalid("choices[0].message", "missing_message", "a final Chat choice requires a result message");
+    }
+    if (typeof choice.finish_reason !== "string" || !choice.finish_reason.trim()) {
+      return invalid("choices[0].finish_reason", "unknown", "a final Chat choice requires a finish reason");
+    }
+  }
+  return null;
+}
+
 export function getProtocolShimCompatibilityIssue(payload, {
   phase = "request",
   sourceProtocol,
   targetProtocol
 } = {}) {
   if (
-    !payload
-    || typeof payload !== "object"
-    || sourceProtocol === targetProtocol
+    sourceProtocol === targetProtocol
     || !SHIM_PROTOCOLS.has(sourceProtocol)
     || !SHIM_PROTOCOLS.has(targetProtocol)
   ) {
     return null;
   }
   const context = { phase, sourceProtocol, targetProtocol };
-  if (sourceProtocol === "responses") {
-    // A final Responses object must carry its output list; otherwise the body is not a Responses result
-    // and converting it would fabricate an empty successful completion.
-    if (phase === "response" && !Array.isArray(payload.output)) {
-      return createShimCompatibilityIssue({
-        ...context,
-        path: "output",
-        type: payload.output === undefined ? "missing" : typeof payload.output,
-        reason: "upstream response is not a Responses object with an output array",
-        requiredRejection: true
-      });
-    }
-    return validateResponsesPayload(payload, context);
+  if (phase === "response") {
+    const invalid = validateFinalResult(payload, context);
+    if (invalid) return invalid;
   }
+  if (!payload || typeof payload !== "object") return null;
+  if (sourceProtocol === "responses") return validateResponsesPayload(payload, context);
   if (sourceProtocol === "messages") return validateMessagesPayload(payload, context);
   return validateChatPayload(payload, context);
 }

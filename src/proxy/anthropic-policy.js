@@ -6,50 +6,31 @@ function anthropicCompatibility(config) {
   return config?.compatibility?.anthropic || {};
 }
 
-function isSupportedAnthropicCacheLocation(path) {
-  if (path.length === 0) return true;
-  if (path.length === 2 && path[0] === "tools" && Number.isInteger(path[1])) return true;
-  if (path.length === 2 && path[0] === "system" && Number.isInteger(path[1])) return true;
-  return path.length === 4
-    && path[0] === "messages"
-    && Number.isInteger(path[1])
-    && path[2] === "content"
-    && Number.isInteger(path[3]);
+function sanitizeCacheControl(value) {
+  if (!value || typeof value !== "object" || !Object.hasOwn(value, "cache_control")) return;
+  const cacheControl = value.cache_control;
+  const ttl = typeof cacheControl?.ttl === "string" ? cacheControl.ttl : "";
+  if (
+    value.type === "thinking" || value.type === "redacted_thinking"
+    || (value.type === "text" && !String(value.text || ""))
+    || cacheControl?.type !== "ephemeral"
+    || (ttl && !VALID_ANTHROPIC_CACHE_TTLS.has(ttl))
+  ) {
+    delete value.cache_control;
+  } else {
+    value.cache_control = { type: "ephemeral", ...(ttl ? { ttl } : {}) };
+  }
 }
 
-function sanitizeAnthropicCacheControls(value, path = []) {
-  if (Array.isArray(value)) {
-    value.forEach((item, index) => sanitizeAnthropicCacheControls(item, [...path, index]));
-    return;
-  }
-  if (!value || typeof value !== "object") return;
-
-  const currentType = typeof value.type === "string" ? value.type : "";
-  if ("cache_control" in value) {
-    const cacheControl = value.cache_control;
-    const ttl = typeof cacheControl?.ttl === "string" ? cacheControl.ttl : "";
-    if (
-      !isSupportedAnthropicCacheLocation(path)
-      || currentType === "thinking"
-      || currentType === "redacted_thinking"
-      || (currentType === "text" && !String(value.text || ""))
-      || !cacheControl
-      || typeof cacheControl !== "object"
-      || Array.isArray(cacheControl)
-      || cacheControl.type !== "ephemeral"
-      || (ttl && !VALID_ANTHROPIC_CACHE_TTLS.has(ttl))
-    ) {
-      delete value.cache_control;
-    } else {
-      value.cache_control = {
-        type: "ephemeral",
-        ...(ttl ? { ttl } : {})
-      };
-    }
-  }
-
-  for (const [key, child] of Object.entries(value)) {
-    if (key !== "cache_control") sanitizeAnthropicCacheControls(child, [...path, key]);
+function sanitizeAnthropicCacheControls(body) {
+  // Only visit protocol envelopes. A cache_control inside a tool schema or input is application data.
+  sanitizeCacheControl(body);
+  delete body.metadata?.cache_control;
+  if (Array.isArray(body.tools)) body.tools.forEach(sanitizeCacheControl);
+  if (Array.isArray(body.system)) body.system.forEach(sanitizeCacheControl);
+  for (const message of Array.isArray(body.messages) ? body.messages : []) {
+    delete message?.cache_control;
+    if (Array.isArray(message?.content)) message.content.forEach(sanitizeCacheControl);
   }
 }
 

@@ -1566,7 +1566,7 @@ export const routeTests = [
       assert.equal("cache_control" in upstreamRequest.body.messages[0], false);
       assert.equal("cache_control" in upstreamRequest.body.messages[0].content[0], false);
       assert.deepEqual(upstreamRequest.body?.tools?.[0]?.cache_control, { type: "ephemeral", ttl: "5m" });
-      assert.equal("cache_control" in upstreamRequest.body.tools[0].input_schema, false);
+      assert.deepEqual(upstreamRequest.body.tools[0].input_schema.cache_control, { type: "ephemeral" });
 
       const filteredBetaLogs = await ctx.adminRequest(
         "/admin/api/logs?event=proxy.anthropic_betas_filtered"

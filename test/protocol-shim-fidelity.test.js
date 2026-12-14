@@ -645,6 +645,31 @@ test("Chat top_p reaches the Responses upstream while unsupported stop stays a C
   });
 });
 
+test("JSON shims never turn missing source results into completed messages, even in best-effort mode", async t => {
+  await withFidelityContext(async ({ ctx, setUpstream, setProtocolShim, upstreamCalls }) => {
+    for (const rejectLossyResponses of [false, true]) {
+      await setProtocolShim({ rejectLossyResponses });
+      for (const [source, path, invalid, param] of [
+        ["chat", "responses", { choices: [] }, "choices"],
+        ["chat", "responses", { choices: [{ finish_reason: "stop" }] }, "choices[0].message"],
+        ["chat", "responses", { choices: [{ message: { content: "partial" }, finish_reason: null }] }, "choices[0].finish_reason"],
+        ["messages", "chat/completions", {}, "content"],
+        ["messages", "chat/completions", { content: [], stop_reason: null }, "stop_reason"],
+        ["responses", "chat/completions", null, "output"]
+      ]) await t.test(`${source} -> ${path}: ${param}, strict=${rejectLossyResponses}`, async () => {
+        setUpstream(() => ({ json: invalid }));
+        const { result, upstream } = await capture(ctx, upstreamCalls, `/v1/${path}`, {
+          model: `fidelity-${source}`, ...(path === "responses" ? { input: "hi" } : { messages: [{ role: "user", content: "hi" }] })
+        }, `fidelity-${source}-deployment`);
+        assert.ok(upstream.url.endsWith(`/${BACKENDS[source]}`));
+        assert.equal(result.status, 502, result.text);
+        assert.equal(result.json.error.code, "UnsupportedProtocolShimResponse");
+        assert.equal(result.json.error.param, param);
+      });
+    }
+  });
+});
+
 test("Responses-to-Chat JSON rejects a body without a Responses output list instead of fabricating success", async () => {
   await withFidelityContext(async ({ ctx, setUpstream, setProtocolShim }) => {
     for (const rejectLossyResponses of [false, true]) {

@@ -547,8 +547,10 @@ export async function proxyRequest({
   body = isNativeUtilityRequest
     ? { ...body, model: modelId }
     : {
-      ...(routeProfile.defaultParams && typeof routeProfile.defaultParams === "object" ? routeProfile.defaultParams : {}),
-      ...(routeKey !== "responses" || !modelDescriptor?.proxyAdapters?.responses ? model.defaultParams : {}),
+      ...structuredClone({
+        ...(routeProfile.defaultParams && typeof routeProfile.defaultParams === "object" ? routeProfile.defaultParams : {}),
+        ...(routeKey !== "responses" || !modelDescriptor?.proxyAdapters?.responses ? model.defaultParams : {})
+      }),
       ...body,
       model: modelId
     };
