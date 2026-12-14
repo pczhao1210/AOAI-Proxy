@@ -249,7 +249,7 @@ or generated admin asset was changed.
   OpenAI-direct usage no longer inherits automatic price fallback from these
   Azure cards; retain independently sourced explicit `model.pricing` or
   `access.pricingCatalog` entries to preserve direct-provider cost estimates.
-- All eleven Claude cards link Azure's CCU billing authority, which explicitly
+- Claude cards link Azure's CCU billing authority, which explicitly
   delegates per-model token rates to Anthropic. Publisher identity, hosting
   options, rates and TTL-specific cache tables remain unchanged.
 

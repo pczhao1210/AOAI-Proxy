@@ -36,7 +36,7 @@
   "pricing": {
     "currency": "USD",
     "billingUnit": "1M tokens",
-    "sourceType": "azure-official",
+    "sourceType": "anthropic-official",
     "status": "published",
     "inputPer1mTokens": 16,
     "cachedInputPer1mTokens": 0.4,
@@ -51,7 +51,8 @@
     "lifecycle": "https://ai.azure.com/catalog/models/claude-fable-5-2-fast",
     "hosting": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models#available-claude-models",
     "reasoning": "https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2#thinking-and-tool-choice",
-    "pricing": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/claude-fable-5-2-and-mythos-5-2-bring-frontier-intelligence-to-microsoft-foundry/4564282",
+    "pricing": "https://platform.claude.com/docs/en/about-claude/pricing#fast-mode-pricing",
+    "azurePricing": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/claude-fable-5-2-and-mythos-5-2-bring-frontier-intelligence-to-microsoft-foundry/4564282",
     "cachePricing": "https://platform.claude.com/docs/en/about-claude/pricing#prompt-caching",
     "fastMode": "https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing",
     "azureBilling": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models-billing"
