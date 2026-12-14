@@ -1051,12 +1051,12 @@ export async function proxyRequest({
     delete nextBody.stream_options;
   }
 
-  const adaptiveImageOptimization = config?.media?.inputCompression?.enabled === true
-    && config.media.inputCompression.mode === "adaptive";
+  const budgetedImageOptimization = config?.media?.inputCompression?.enabled === true
+    && ["adaptive", "webp"].includes(config.media.inputCompression.mode);
   if (nextBody && typeof nextBody === "object") {
     try {
       validateImageInputs(body, config, protocolRouteKey);
-      if (adaptiveImageOptimization) validateImageInputs(nextBody, config, backendRouteKey);
+      if (budgetedImageOptimization) validateImageInputs(nextBody, config, backendRouteKey);
       else nextBody = await maybeCompressImages(nextBody, config, backendRouteKey);
     } catch (error) {
       log.error({
@@ -1089,8 +1089,8 @@ export async function proxyRequest({
     mode: resolveLogContentMode(config),
     maxPayloadBytes: config?.observability?.logs?.maxPayloadLogBytes
   };
-  let requestContentSnapshot = adaptiveImageOptimization ? null : buildContentLogSnapshot(nextBody, { ...contentLogOptions, kind: "requestBody" });
-  let requestLogFields = adaptiveImageOptimization ? {} : buildContentSnapshotFields("request", requestContentSnapshot);
+  let requestContentSnapshot = budgetedImageOptimization ? null : buildContentLogSnapshot(nextBody, { ...contentLogOptions, kind: "requestBody" });
+  let requestLogFields = budgetedImageOptimization ? {} : buildContentSnapshotFields("request", requestContentSnapshot);
   const streamContentCollector = createStreamContentCollector(contentLogOptions.maxPayloadBytes);
 
   markTiming(timing, "requestPreparedAt");
@@ -1329,7 +1329,7 @@ export async function proxyRequest({
   };
 
   try {
-    if (adaptiveImageOptimization) {
+    if (budgetedImageOptimization) {
       try {
         nextBody = await maybeCompressImages(nextBody, config, backendRouteKey, {
           signal: upstreamAbortController.signal,

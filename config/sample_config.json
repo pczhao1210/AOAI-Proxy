@@ -168,6 +168,7 @@
       "timeoutMs": 5000,
       "maxLongSidePx": 1600,
       "quality": 0.85,
+      "webpQuality": 0.9,
       "outputFormat": "jpeg",
       "minQuality": 0.1,
       "progressive": false,

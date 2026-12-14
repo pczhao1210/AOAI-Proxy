@@ -173,7 +173,7 @@ HTTP 状态码重试只依据最终解析出的 `statuses` 列表；显式空列
 | `media.webrtc.enabled` | `false` | 启用 WebRTC 建连及所有权校验后的 sideband/hangup；媒体和 data channel 直连 provider。 | Workspace；热，仅新请求 |
 | `media.webrtc.allowClientSecrets` | `false` | 允许导出上游短期凭证；还需开启 WebRTC，管理页开启时要求确认。 | Workspace；热 |
 
-文本协议的图片策略只检查正式图片内容块，覆盖 Chat、Responses、Messages 及支持的工具结果图片，不递归处理同名业务字段。关闭压缩仍执行远程 URL 策略和内联字节限制；字节上限按解码后大小计算，在分配图片 Buffer 前校验。`legacy` 模式下合法 Messages 图片仍保留原字节和 MIME；只有显式启用 `adaptive` 才会尝试优化 Messages 的 JPEG。
+文本协议的图片策略只检查正式图片内容块，覆盖 Chat、Responses、Messages 及支持的工具结果图片，不递归处理同名业务字段。关闭压缩仍执行远程 URL 策略和内联字节限制；字节上限按解码后大小计算，在分配图片 Buffer 前校验。`legacy` 模式下合法 Messages 图片仍保留原字节和 MIME；显式启用 `adaptive` 才会尝试优化 Messages 的 JPEG，`webp` 则尝试优化其 JPEG 和符合条件的 PNG。
 
 #### 音频与实时连接限额
 
@@ -206,23 +206,49 @@ WebRTC 所有权记录只在进程内保存，必须使用单实例或确保创�
 
 | 配置 | 默认值 | 行为 |
 | --- | --- | --- |
-| `media.inputCompression.mode` | `legacy` | `legacy` 保持既有行为；`preserve` 不重编码；`adaptive` 仅尝试优化文本协议内联 JPEG。默认仍为关闭压缩。 |
-| `media.inputCompression.minBytes` | `262144` | 自适应模式的单图字节门槛；小图在解码前跳过。 |
-| `media.inputCompression.minSavingsRatio` | `0.1` | 输出至少节省 10% 才采用；输出变大或收益不足时保留原字节。 |
-| `media.inputCompression.maxPixels` | `40000000` | 自适应解码像素上限；超限则保留原图交给上游，不作为本地协议拒绝理由。 |
+| `media.inputCompression.mode` | `legacy` | `legacy` 保持既有行为；`preserve` 不重编码；`adaptive` 仅尝试优化文本协议内联 JPEG；`webp` 为原分辨率 WebP 模式。默认仍为关闭压缩。 |
+| `media.inputCompression.webpQuality` | `0.9` | 仅 `webp` 模式的 JPEG 输入使用，转换为有损 WebP；不改变旧模式的 `quality`，也不影响 PNG 无损编码。 |
+| `media.inputCompression.minBytes` | `262144` | `adaptive` / `webp` 的单图文件字节门槛（不是 Base64 字符数）；小于门槛时在图片解码前跳过，等于门槛时尝试编码。 |
+| `media.inputCompression.minSavingsRatio` | `0.1` | `adaptive` / `webp` 输出至少节省 10% 才采用；输出变大或收益不足时保留原字节。 |
+| `media.inputCompression.maxPixels` | `40000000` | 两种模式的解码像素上限；超限则保留原图交给上游，不作为本地协议拒绝理由。 |
 | `media.inputCompression.maxConcurrent` | `2` | 每进程并发编码上限，范围 1–32；取消后底层工作未完成时仍占名额。 |
 | `media.inputCompression.maxQueue` | `8` | 每进程待处理队列上限，范围 0–256；0 表示不排队，队列满则保留原图。 |
-| `media.inputCompression.timeoutMs` | `5000` | 单请求自适应图片准备预算，包含排队，范围 1–60000 ms；预算耗尽后保留剩余原图。 |
+| `media.inputCompression.timeoutMs` | `5000` | 单请求 `adaptive` / `webp` 图片准备预算，包含排队，范围 1–60000 ms；预算耗尽后保留剩余原图。 |
 | `media.inlineImages.maxImages` | `0` | 正式图片块数量预算，计入 URL、内联和 Responses `file_id`；0 不设新增上限。 |
 | `media.inlineImages.maxTotalBytes` | `0` | 单请求全部内联图片累计字节预算，重复出现也计入；0 不设新增上限。 |
 
-自适应模式不下载 URL、不处理图片生成/编辑与 mask，不改变 `detail`、内容顺序或文件 ID。
-PNG、WebP、GIF 等非 JPEG 原样保留，不判断截图是否适合有损编码；已经是 JPEG 的文字截图也可能被重编码，OCR 场景建议使用 `preserve`。
-JPEG 处理应用 EXIF 方向、等比缩放且不放大、不裁切，转换到 sRGB 并嵌入 ICC；输出仍是 JPEG，忽略旧版 `outputFormat` 选项。
-实际质量取 `quality`、`minQuality` 与保守下限 `0.6` 的最大值。编码失败或输入不可解码时保留原图；不会把优化失败伪装为上游成功。
+`adaptive` 和 `webp` 均不下载 URL、不处理图片生成/编辑与 mask，不改变 `detail`、内容顺序或文件 ID；保持关闭时的原有行为。
+
+`adaptive` 保持原有策略：PNG、WebP、GIF 等非 JPEG 原样保留；JPEG 应用 EXIF 方向、按 `maxLongSidePx` 等比缩放且不放大、不裁切，转换到 sRGB 并嵌入 ICC。输出仍是 JPEG，忽略旧版 `outputFormat`；实际质量取 `quality`、`minQuality` 与保守下限 `0.6` 的最大值。
+
+`webp`（原分辨率 WebP）不缩放、不裁切，忽略但保留原有 `maxLongSidePx`、`quality`、`outputFormat`、`progressive` 和 `useMozJpeg` 设置：
+
+- JPEG 应用 EXIF 方向（可能交换宽高，但不减少像素数量），转换到 sRGB 并嵌入 ICC，以 `webpQuality`、`minQuality` 和 `0.6` 的最大值编码，默认质量 90。此路径仍是**有损编码**，不是像素值完全不变。
+- 普通 8 位 sRGB PNG 只采用无损 WebP，保留解码后的 RGBA，包括全透明像素的隐藏 RGB，不应用有损质量参数。保守保留灰度、高位深、带 ICC 或显式 gamma/色度/HDR 信息的 PNG；不会为了转码而降低位深或丢弃色彩管理语义。
+- 动画（包括 APNG）、已是 WebP 及其他格式保持原字节。任一边超过 WebP 的 16383 像素上限时同样保留，不为满足编码器限制缩小图片。
+- 只有达到 `minSavingsRatio` 才采用输出，并同步更新 data URL 或 Messages `source.media_type` 为 `image/webp`；回退保留原始字节和 MIME。
+
+可在管理界面「媒体策略」启用输入压缩并选择「原分辨率 WebP」，或将下列配置合并到现有配置后保存（热生效；直接编辑文件须显式重新加载）：
+
+```json
+{
+  "media": {
+    "inputCompression": {
+      "enabled": true,
+      "mode": "webp",
+      "minBytes": 262144,
+      "minSavingsRatio": 0.1,
+      "webpQuality": 0.9
+    }
+  }
+}
+```
+
+切换模式不会清除其他模式的配置，也不会重置已有预算值。只在实际上游支持 `image/webp` 时启用；代理不根据模型名称猜测格式支持，也不在上游拒绝后自动改用另一种编码重试。
+两种模式遇到编码失败、输入不可解码、超时或队列满时保留原图，并通过 `proxy.image_optimization` 记录原因；不会把优化失败伪装为上游成功。已经是 JPEG 的文字截图仍可能损失细节，OCR 或严格保真场景建议使用 `preserve`；减少上传字节不等于降低视觉 token 计费。
 数量或字节预算属于管理员显式策略，超限返回 400，且不访问上游。远程内容大小不在本地累计字节预算内。
 
-自适应编码在治理准入后执行；客户端断开会取消排队、停止后续优化并阻止继续上传。
+两种模式的编码均在治理准入后执行；客户端断开会取消排队、停止后续优化并阻止继续上传。
 正在进行的原生编码不保证瞬时中断，Sharp 的执行时限按秒取整，但未结束的工作始终计入并发名额。
 请求内重复 JPEG 复用结果，不建立跨请求图片缓存。`proxy.image_optimization` 日志只记录原因、字节、尺寸和耗时，不含图像内容或媒体 URL；实际输出还受日志级别/开关控制。
 这些新资源参数只约束 `adaptive`，不会追溯改变 `legacy` 编码路径。字节节省不代表视觉 token 节省或识别质量不变。

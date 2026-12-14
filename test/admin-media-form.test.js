@@ -26,7 +26,7 @@ function mediaConfig({ enabled = true, mode = "adaptive", remote = false, genera
   } };
 }
 
-test("media form keeps its navigation anchor, accordion group and four mode states", () => {
+test("media form keeps its navigation anchor, accordion group and five mode states", () => {
   const view = renderWorkspace(mediaConfig({ enabled: false }));
   assert.equal(view.section.tagName, "DETAILS");
   assert.equal(view.section.dataset.accordionGroup, "workspace-sections");
@@ -37,7 +37,8 @@ test("media form keeps its navigation anchor, accordion group and four mode stat
     { enabled: false, mode: "adaptive", selector: false, quality: false, output: false, adaptive: false },
     { enabled: true, mode: "legacy", selector: true, quality: true, output: true, adaptive: false },
     { enabled: true, mode: "preserve", selector: true, quality: false, output: false, adaptive: false },
-    { enabled: true, mode: "adaptive", selector: true, quality: true, output: false, adaptive: true }
+    { enabled: true, mode: "adaptive", selector: true, quality: true, output: false, adaptive: true },
+    { enabled: true, mode: "webp", selector: true, quality: false, output: false, adaptive: true }
   ]) {
     view.updateConfig(mediaConfig(scenario));
     for (const [label, present] of [
@@ -45,9 +46,33 @@ test("media form keeps its navigation anchor, accordion group and four mode stat
       ["Output Format", scenario.output], ["Minimum Input Bytes", scenario.adaptive]
     ]) assert.equal(!!view.fields.queryByLabelText(label, { exact: true }), present, `${scenario.mode}: ${label}`);
     assert.ok(view.fields.getByLabelText("Inline Max Base64 Bytes"));
-    assert.equal(view.section.querySelectorAll('input[type="checkbox"]').length, 7);
+    assert.equal(view.section.querySelectorAll('input[type="checkbox"]').length, scenario.mode === "webp" ? 5 : 7);
   }
   assert.deepEqual(view.changes, []);
+});
+
+test("WebP form exposes its own quality and budgets without mutating hidden JPEG settings", () => {
+  const config = mediaConfig({ mode: "legacy" });
+  const original = structuredClone(config);
+  const view = renderWorkspace(config);
+  fireEvent.change(view.fields.getByLabelText("Compression Mode"), { target: { value: "webp" } });
+  assert.deepEqual(view.changes, [["media.inputCompression.mode", "webp"]]);
+  assert.equal(view.fields.getByLabelText("WebP Quality (JPEG Inputs)").value, "0.9");
+  assert.equal(view.fields.getByLabelText("Queue Capacity").value, "0");
+  assert.equal(view.fields.queryByLabelText("Max Long Side px"), null);
+  assert.equal(view.fields.queryByLabelText("Output Format"), null);
+  assert.equal(view.fields.queryByLabelText("Progressive"), null);
+  assert.equal(view.fields.queryByLabelText("Prefer mozjpeg"), null);
+  assert.ok(view.fields.getByText(/without resizing/));
+  fireEvent.change(view.fields.getByLabelText("WebP Quality (JPEG Inputs)"), { target: { value: "0.95" } });
+  assert.deepEqual(view.changes.at(-1), ["media.inputCompression.webpQuality", 0.95]);
+  fireEvent.change(view.fields.getByLabelText("Compression Mode"), { target: { value: "legacy" } });
+  assert.equal(view.fields.getByLabelText("Quality", { exact: true }).value, "0.85");
+  assert.equal(view.fields.getByLabelText("Max Long Side px").value, "1600");
+  assert.equal(view.fields.getByLabelText("Output Format").value, "jpeg");
+  fireEvent.change(view.fields.getByLabelText("Compression Mode"), { target: { value: "webp" } });
+  assert.equal(view.fields.getByLabelText("WebP Quality (JPEG Inputs)").value, "0.95");
+  assert.deepEqual(config, original);
 });
 
 test("media form preserves numeric zeros and maps adaptive inputs to exact configuration paths", () => {

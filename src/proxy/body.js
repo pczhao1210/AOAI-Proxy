@@ -547,7 +547,7 @@ export async function maybeCompressImages(payload, config, routeKey, context = {
   if (inputs) {
     validateImageInputs(payload, config, routeKey);
     const settings = config?.media?.inputCompression || {};
-    if (options.enabled && settings.mode === "adaptive") {
+    if (options.enabled && ["adaptive", "webp"].includes(settings.mode)) {
       const cache = new Map();
       const deadline = performance.now() + (settings.timeoutMs ?? 5000);
       for (const input of inputs) {
@@ -558,7 +558,7 @@ export async function maybeCompressImages(payload, config, routeKey, context = {
         const original = input.owner[input.key];
         const match = !input.base64 && original.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]*)$/);
         const mime = input.base64 ? input.owner.media_type : match?.[1];
-        if (mime !== "image/jpeg") {
+        if (mime !== "image/jpeg" && !(settings.mode === "webp" && mime === "image/png")) {
           context.onImage?.({ reason: mime ? "preserve_format" : "remote_passthrough" });
           continue;
         }
@@ -582,7 +582,8 @@ export async function maybeCompressImages(payload, config, routeKey, context = {
         }
         if (optimized.reason !== "optimized") continue;
         const output = optimized.buffer.toString("base64");
-        input.owner[input.key] = input.base64 ? output : `data:image/jpeg;base64,${output}`;
+        input.owner[input.key] = input.base64 ? output : `data:${optimized.mime};base64,${output}`;
+        if (input.base64) input.owner.media_type = optimized.mime;
       }
       return payload;
     }
@@ -598,7 +599,7 @@ export async function maybeCompressImages(payload, config, routeKey, context = {
     }
     return payload;
   }
-  if (["adaptive", "preserve"].includes(config?.media?.inputCompression?.mode)) return payload;
+  if (["adaptive", "webp", "preserve"].includes(config?.media?.inputCompression?.mode)) return payload;
   if (!hasCompressibleImage(payload)) {
     return payload;
   }

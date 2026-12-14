@@ -226,6 +226,7 @@ const DEFAULTS = {
       timeoutMs: 5000,
       maxLongSidePx: 1600,
       quality: 0.85,
+      webpQuality: 0.9,
       outputFormat: "jpeg",
       minQuality: 0.1,
       progressive: false,
@@ -1450,8 +1451,8 @@ function validateConfig(cfg) {
       if (typeof compression !== "object" || Array.isArray(compression)) {
         throw new Error("media.inputCompression must be an object");
       }
-      if (!["legacy", "preserve", "adaptive"].includes(compression.mode)) {
-        throw new Error("media.inputCompression.mode must be legacy, preserve or adaptive");
+      if (!["legacy", "preserve", "adaptive", "webp"].includes(compression.mode)) {
+        throw new Error("media.inputCompression.mode must be legacy, preserve, adaptive or webp");
       }
       for (const field of ["enabled", "progressive", "useMozJpeg"]) {
         if (typeof compression[field] !== "boolean") throw new Error(`media.inputCompression.${field} must be a boolean`);
@@ -1465,7 +1466,7 @@ function validateConfig(cfg) {
           throw new Error(`media.inputCompression.${field} must be an integer between ${minimum} and ${maximum}`);
         }
       }
-      for (const field of ["quality", "minQuality", "minSavingsRatio"]) {
+      for (const field of ["quality", "webpQuality", "minQuality", "minSavingsRatio"]) {
         const value = compression[field];
         if (!Number.isFinite(value) || value < 0 || value > 1 || (field !== "minSavingsRatio" && value === 0)) {
           throw new Error(`media.inputCompression.${field} must be ${field === "minSavingsRatio" ? "between 0 and 1" : "greater than 0 and at most 1"}`);

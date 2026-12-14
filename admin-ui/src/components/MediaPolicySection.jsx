@@ -40,6 +40,7 @@ const transportFields = {
 export default function MediaPolicySection({ config, updateField, t }) {
   const compressionEnabled = getValueByPath(config, "media.inputCompression.enabled") === true;
   const compressionMode = getValueByPath(config, "media.inputCompression.mode") || "legacy";
+  const webpMode = compressionMode === "webp";
   const remoteImagesEnabled = getValueByPath(config, "media.remoteImages.allow") === true;
   const generationEnabled = getValueByPath(config, "routing.routeProfiles.imageGenerations.enabled") !== false;
 
@@ -57,14 +58,18 @@ export default function MediaPolicySection({ config, updateField, t }) {
             <option value="legacy">{t("option.mediaLegacy", "Legacy")}</option>
             <option value="preserve">{t("option.mediaPreserve", "Preserve Original")}</option>
             <option value="adaptive">{t("option.mediaAdaptive", "Adaptive JPEG")}</option>
+            <option value="webp">{t("option.mediaWebp", "Original-Resolution WebP")}</option>
           </select>
         </Field> : null}
-        {compressionEnabled && compressionMode !== "preserve" ? <><Field path="media.inputCompression.maxLongSidePx" label={t("field.mediaMaxLongSide", "Max Long Side px")}>
+        {compressionEnabled && compressionMode !== "preserve" ? <>
+        {webpMode ? <Field path="media.inputCompression.webpQuality" label={t("field.mediaWebpQuality", "WebP Quality (JPEG Inputs)")}>
+          <input type="number" step="0.05" min="0.6" max="1" value={getValueByPath(config, "media.inputCompression.webpQuality") ?? 0.9} onChange={(event) => updateField("media.inputCompression.webpQuality", Number(event.target.value || 0))} />
+        </Field> : <><Field path="media.inputCompression.maxLongSidePx" label={t("field.mediaMaxLongSide", "Max Long Side px")}>
           <input type="number" value={getValueByPath(config, "media.inputCompression.maxLongSidePx") || 0} onChange={(event) => updateField("media.inputCompression.maxLongSidePx", asNumber(event.target.value))} />
         </Field>
         <Field path="media.inputCompression.quality" label={t("field.mediaQuality", "Quality")}>
           <input type="number" step="0.05" min="0" max="1" value={getValueByPath(config, "media.inputCompression.quality") || 0} onChange={(event) => updateField("media.inputCompression.quality", Number(event.target.value || 0))} />
-        </Field>
+        </Field></>}
         <Field path="media.inputCompression.minQuality" label={t("field.mediaMinQuality", "Min Quality")}>
           <input type="number" step="0.05" min="0" max="1" value={getValueByPath(config, "media.inputCompression.minQuality") || 0} onChange={(event) => updateField("media.inputCompression.minQuality", Number(event.target.value || 0))} />
         </Field>
@@ -74,7 +79,7 @@ export default function MediaPolicySection({ config, updateField, t }) {
             <option value="webp">{t("option.webp", "webp")}</option>
           </select>
         </Field> : null}</> : null}
-        {compressionEnabled && compressionMode === "adaptive" ? [
+        {compressionEnabled && ["adaptive", "webp"].includes(compressionMode) ? [
           ["minBytes", "field.mediaMinBytes", "Minimum Input Bytes", 262144, 0, undefined, 1],
           ["minSavingsRatio", "field.mediaMinSavings", "Minimum Savings Ratio", 0.1, 0, 1, 0.05],
           ["maxPixels", "field.mediaMaxPixels", "Decode Pixel Limit", 40000000, 1, 268402689, 1],
@@ -141,10 +146,11 @@ export default function MediaPolicySection({ config, updateField, t }) {
           updateField("media.webrtc.allowClientSecrets", event.target.checked);
         }} /> {t("field.mediaClientSecrets", "Export Upstream Client Secrets")}</SettingLabel> : null}
         <SettingLabel path="media.inputCompression.enabled"><input type="checkbox" checked={getValueByPath(config, "media.inputCompression.enabled") === true} onChange={(event) => updateField("media.inputCompression.enabled", event.target.checked)} /> {t("field.mediaCompressionEnabled", "Enable Input Compression")}</SettingLabel>
-        <SettingLabel path="media.inputCompression.progressive"><input type="checkbox" checked={getValueByPath(config, "media.inputCompression.progressive") === true} onChange={(event) => updateField("media.inputCompression.progressive", event.target.checked)} /> {t("field.mediaProgressive", "Progressive")}</SettingLabel>
-        <SettingLabel path="media.inputCompression.useMozJpeg"><input type="checkbox" checked={getValueByPath(config, "media.inputCompression.useMozJpeg") === true} onChange={(event) => updateField("media.inputCompression.useMozJpeg", event.target.checked)} /> {t("field.mediaMozJpeg", "Prefer mozjpeg")}</SettingLabel>
+        {!webpMode ? <><SettingLabel path="media.inputCompression.progressive"><input type="checkbox" checked={getValueByPath(config, "media.inputCompression.progressive") === true} onChange={(event) => updateField("media.inputCompression.progressive", event.target.checked)} /> {t("field.mediaProgressive", "Progressive")}</SettingLabel>
+        <SettingLabel path="media.inputCompression.useMozJpeg"><input type="checkbox" checked={getValueByPath(config, "media.inputCompression.useMozJpeg") === true} onChange={(event) => updateField("media.inputCompression.useMozJpeg", event.target.checked)} /> {t("field.mediaMozJpeg", "Prefer mozjpeg")}</SettingLabel></> : null}
         <SettingLabel path="media.remoteImages.allow"><input type="checkbox" checked={getValueByPath(config, "media.remoteImages.allow") === true} onChange={(event) => updateField("media.remoteImages.allow", event.target.checked)} /> {t("field.remoteImagesAllow", "Allow Remote Images")}</SettingLabel>
       </div>
+      {compressionEnabled && webpMode ? <p className="field-hint">{t("field.mediaWebpHint", "Converts large inline JPEGs to lossy WebP and ordinary 8-bit PNGs to lossless WebP without resizing. Animation and colour-managed PNGs stay unchanged. Original bytes are kept if savings are insufficient or processing fails. Enable only for upstreams that accept image/webp.")}</p> : null}
       <p className="field-hint">{t("field.inlineImagesRedactEnforced", "Inline image content is always redacted from logs; this protection cannot be disabled.")}</p>
       <p className="field-hint">{t("field.imageGenerationGate", "Image generation is controlled by Enable image generations in the Routing section.")}</p>
     </AccordionSection>

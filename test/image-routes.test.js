@@ -1,21 +1,37 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import sharp from "sharp";
 import { withTestContext } from "./lib/harness.js";
 import { createImageFixtures } from "./lib/image-fixtures.js";
 import { optimizeInlineImage } from "../src/proxy/image-optimizer.js";
 
-test("adaptive images freeze all nine JSON/SSE directions and preflight budgets", async context => {
-  const { photo } = await createImageFixtures();
-  const settings = { enabled: true, mode: "adaptive", minBytes: 1, maxLongSidePx: 320, quality: 0.8 };
-  const expected = (await optimizeInlineImage(photo, settings)).buffer.toString("base64");
+async function testImageRoutes(mode, context) {
+  const { photo, screenshot } = await createImageFixtures();
+  const settings = { enabled: true, mode, minBytes: 1, maxLongSidePx: 320, quality: 0.8 };
+  const images = [];
+  for (const [mime, bytes] of [["image/jpeg", photo], ["image/png", screenshot]]) {
+    const result = await optimizeInlineImage(bytes, settings);
+    if (mode === "webp") {
+      assert.equal(result.reason, "optimized");
+      const metadata = await sharp(result.buffer).metadata();
+      assert.equal(metadata.format, "webp");
+      assert.equal(metadata.width, 640);
+      assert.equal(metadata.height, mime === "image/png" ? 200 : 480);
+    }
+    images.push({ mime, data: bytes.toString("base64"), outputMime: result.mime || mime, expected: result.buffer.toString("base64") });
+  }
   const protocols = ["chat/completions", "responses", "messages"];
   const makeBody = (source, model, stream) => {
-    const url = `data:image/jpeg;base64,${photo.toString("base64")}`;
-    const image = source === "messages"
-      ? { type: "image", source: { type: "base64", media_type: "image/jpeg", data: photo.toString("base64") } }
-      : source === "responses" ? { type: "input_image", image_url: url, detail: "high" }
-        : { type: "image_url", image_url: { url, detail: "high" } };
-    const content = [{ type: source === "responses" ? "input_text" : "text", text: "Inspect this image" }, image];
+    const content = [
+      { type: source === "responses" ? "input_text" : "text", text: "Inspect this image" },
+      ...images.map(({ mime, data }) => {
+        const url = `data:${mime};base64,${data}`;
+        return source === "messages"
+          ? { type: "image", source: { type: "base64", media_type: mime, data } }
+          : source === "responses" ? { type: "input_image", image_url: url, detail: "high" }
+            : { type: "image_url", image_url: { url, detail: "high" } };
+      })
+    ];
     return { model, stream, ...(source === "responses" ? { input: [{ role: "user", content }] } : { max_tokens: 32, messages: [{ role: "user", content }] }) };
   };
   await withTestContext(async ctx => {
@@ -46,21 +62,24 @@ test("adaptive images freeze all nine JSON/SSE directions and preflight budgets"
             assert.equal(upstream.body.stream, stream);
             const content = (target === "responses" ? upstream.body.input : upstream.body.messages)[0].content;
             assert.equal(content[0].text, "Inspect this image");
-            const image = content[1];
-            if (target === "messages") {
-              assert.equal(image.source.media_type, "image/jpeg");
-              assert.ok(image.source.data === expected, "Messages must carry the optimized bytes");
-              assert.equal(upstream.headers["x-api-key"], "test-upstream-key");
-              assert.equal(upstream.headers.authorization, undefined);
-            } else {
-              const url = typeof image.image_url === "string" ? image.image_url : image.image_url.url;
-              assert.ok(url === `data:image/jpeg;base64,${expected}`, "Image data URL must match the selected encoding");
-              assert.equal(upstream.headers["api-key"], "test-upstream-key");
+            assert.equal(content.length, images.length + 1);
+            for (const [imageIndex, { outputMime, expected }] of images.entries()) {
+              const image = content[imageIndex + 1];
+              if (target === "messages") {
+                assert.equal(image.source.media_type, outputMime);
+                assert.ok(image.source.data === expected, "Messages must carry the selected bytes");
+                assert.equal(upstream.headers["x-api-key"], "test-upstream-key");
+                assert.equal(upstream.headers.authorization, undefined);
+              } else {
+                const url = typeof image.image_url === "string" ? image.image_url : image.image_url.url;
+                assert.ok(url === `data:${outputMime};base64,${expected}`, "Image data URL must match the selected encoding");
+                assert.equal(upstream.headers["api-key"], "test-upstream-key");
+              }
+              if (source === target && source !== "messages") {
+                assert.equal(source === "responses" ? image.detail : image.image_url.detail, "high");
+              }
             }
             assert.ok(!Object.values(upstream.headers).includes("Bearer test-client-key"));
-            if (source === target && source !== "messages") {
-              assert.equal(source === "responses" ? image.detail : image.image_url.detail, "high");
-            }
             if (stream) {
               assert.ok(result.text.includes(source === "messages" ? "message_stop" : source === "responses" ? "response.completed" : "[DONE]"));
             } else assert.equal(result.json.model, models[index]);
@@ -106,4 +125,8 @@ test("adaptive images freeze all nine JSON/SSE directions and preflight budgets"
     assert.equal(after.json.total, before.json.total);
     assert.deepEqual(after.json.items, before.json.items, "Governance-denied requests must not start image processing");
   });
-});
+}
+
+for (const mode of ["adaptive", "webp"]) {
+  test(`${mode} images freeze all nine JSON/SSE directions and preflight budgets`, context => testImageRoutes(mode, context));
+}

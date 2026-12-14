@@ -43,6 +43,14 @@ node --test test/real-protocol-matrix.test.js test/pricing-sync.test.js
 node --test test/model-card-source-priority.test.js test/model-card-format.test.js test/model-catalog.test.js
 ```
 
+Image regressions cover the original-resolution `webp` mode as well as existing modes:
+decoded-byte thresholds, JPEG orientation without resizing, exact PNG RGBA preservation
+(including hidden transparent RGB), animation/colour/depth exceptions, fallback MIME,
+resource budgets, and both JPEG and PNG across all nine JSON/SSE protocol directions.
+`node test/benchmark-images.js` compares sequential synthetic inputs; its WebP mode keeps
+original resolution at JPEG quality 90, while legacy/adaptive JPEG use the recorded resizing
+settings. These are not equal-resolution quality comparisons or live-provider acceptance tests.
+
 The admin shell tests cover language key/interpolation parity and duplicate keys,
 custom-base HTML/API deep links, protected persistence entry points, grouped-table
 selection, entity-copy retention across browser history, complete-object Key
