@@ -57,6 +57,24 @@ test("shared retry decisions preserve budgets, explicit statuses and downstream 
   }
 });
 
+test("a drop policy blocking stream rejects streaming requests before dispatch but allows JSON", async () => {
+  await withTestContext(async ctx => {
+    const send = stream => ctx.publicRequest("/v1/chat/completions", { method: "POST", json: {
+      model: "gpt-5-mini", messages: [{ role: "user", content: "test" }], stream
+    } });
+    const rejected = await send(true);
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.json.error.param, "stream");
+    assert.equal(ctx.upstreamRequests.length, 0);
+    const accepted = await send(false);
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.json.choices[0].finish_reason, "stop");
+    assert.equal(ctx.getUpstreamRequest().body.stream, undefined);
+  }, { configureConfig(config) {
+    config.models[0].requestPolicy = { blockedParams: ["stream"], dropUnsupportedParams: true };
+  } });
+});
+
 test("native JSON and SSE requests honor persisted header and retry policies", async (context) => {
   await withTestContext(async (ctx) => {
     const config = await ctx.readConfigFile();

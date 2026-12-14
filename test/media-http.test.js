@@ -212,7 +212,7 @@ test("native media preserves SSE terminals and errors and releases failed stream
     config.media = { ...config.media, http: { enabled: true, maxResponseBytes: 1024 } };
     const saved = await ctx.adminRequest("/admin/api/config", { method: "PUT", headers: { "x-aoai-admin-csrf": "1" }, json: config });
     assert.equal(saved.status, 200, saved.text);
-    for (const mode of ["complete", "incomplete", "http-error", "provider-error", "oversize", "complete"]) {
+    for (const mode of ["complete", "cr-only", "incomplete", "http-error", "provider-error", "oversize", "complete"]) {
       await context.test(mode, async () => {
         scenario = mode;
         ctx.clearUpstreamRequests();
@@ -224,6 +224,10 @@ test("native media preserves SSE terminals and errors and releases failed stream
           const response = await request;
           assert.equal(response.status, mode === "http-error" ? 429 : 200, response.text);
           assert.equal(response.text, wire);
+          if (mode === "cr-only") {
+            const stats = (await ctx.adminRequest("/admin/api/stats")).json;
+            assert.equal(stats.perModel.speech.media.counters.outputTokens, 8);
+          }
           if (mode === "http-error") assert.equal(response.headers.get("retry-after"), "2");
         }
         assert.equal(ctx.upstreamRequests.length, 1);
@@ -244,6 +248,7 @@ test("native media preserves SSE terminals and errors and releases failed stream
     } else {
       wire = ': native\r\n\r\ndata: {"type":"speech.audio.delta","audio":"AAH/"}\r\n\r\n';
       if (scenario === "complete") wire += 'data: {"type":"speech.audio.done","usage":{"input_tokens":0,"output_tokens":4}}\r\n\r\n';
+      if (scenario === "cr-only") wire += 'data: {"type":"speech.audio.done","usage":{"input_tokens":0,"output_tokens":4}}\r\r';
       if (scenario === "provider-error") wire += 'event: error\r\ndata: {"type":"error","error":{"message":"failed"}}\r\n\r\n';
       res.writeHead(200, { "content-type": "text/event-stream" });
     }

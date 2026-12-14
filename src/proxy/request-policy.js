@@ -37,7 +37,7 @@ export function applyConfiguredRequestPolicy(body, { config, routeKey, model, up
     const blocked = modelBlocked.has(fieldName) || upstreamBlocked.has(fieldName);
     const allowed = isAllowedByAllNonEmptyLists(fieldName, [routeAllowed, modelAllowed, upstreamAllowed]);
     if (!blocked && allowed) continue;
-    if (dropUnsupported) {
+    if (dropUnsupported && !(fieldName === "stream" && body.stream === true)) {
       delete body[fieldName];
       continue;
     }

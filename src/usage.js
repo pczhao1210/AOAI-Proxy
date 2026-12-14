@@ -76,3 +76,25 @@ export function getUsageTotals(usage) {
     cachedTokens
   };
 }
+
+export function projectOpenAIUsage(usage, targetProtocol, sourceProtocol) {
+  if (!isObject(usage)) return undefined;
+  const counters = sourceProtocol === "messages" && usage.cache_read_input_tokens == null && usage.cached_tokens != null
+    ? { ...usage, cache_read_input_tokens: usage.cached_tokens } : usage;
+  const { promptTokens, completionTokens, totalTokens, cachedTokens } = getUsageTotals(counters);
+  const inputDetails = usage.prompt_tokens_details ?? usage.input_tokens_details
+    ?? (counters.cache_read_input_tokens != null ? { cached_tokens: cachedTokens } : undefined);
+  const outputDetails = usage.completion_tokens_details ?? usage.output_tokens_details;
+  if (targetProtocol === "responses") {
+    return {
+      input_tokens: promptTokens, output_tokens: completionTokens, total_tokens: totalTokens,
+      ...(inputDetails && { input_tokens_details: inputDetails }),
+      ...(outputDetails && { output_tokens_details: outputDetails })
+    };
+  }
+  return {
+    prompt_tokens: promptTokens, completion_tokens: completionTokens, total_tokens: totalTokens,
+    ...(inputDetails && { prompt_tokens_details: inputDetails }),
+    ...(outputDetails && { completion_tokens_details: outputDetails })
+  };
+}

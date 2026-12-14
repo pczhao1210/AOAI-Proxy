@@ -251,6 +251,109 @@ function responsesCompleted() {
   };
 }
 
+test("Responses streams project each text part once from deltas, done events or the terminal snapshot", async () => {
+  await withFidelityContext(async ({ ctx, setUpstream, setProtocolShim, upstreamCalls }) => {
+    await setProtocolShim({ rejectLossyResponses: true });
+    const response = responsesCompleted().json;
+    const item = response.output[0];
+    item.content.push({ type: "output_text", text: " part two" });
+    response.output.push({ ...item, id: "msg_next", content: [{ type: "output_text", text: "!" }] });
+    const part = { item_id: item.id, output_index: 0, content_index: 0 };
+    const events = [
+      { type: "response.output_text.delta", ...part, delta: "o" },
+      { type: "response.output_text.done", ...part, text: "ok" },
+      { type: "response.content_part.done", ...part, part: item.content[0] },
+      { type: "response.output_item.done", output_index: 0, item },
+      { type: "response.completed", response }
+    ];
+    for (const client of ["chat/completions", "messages"]) {
+      for (const start of [0, 1, 2, 3, 4]) {
+        setUpstream(() => ({ events: events.slice(start) }));
+        const { result, upstream } = await capture(ctx, upstreamCalls, `/v1/${client}`, {
+          model: "fidelity-responses", stream: true, max_tokens: 32, messages: [{ role: "user", content: "test" }]
+        }, "fidelity-responses-deployment");
+        assert.equal(result.status, 200, result.text);
+        assert.ok(upstream.url.endsWith("/responses"));
+        assert.equal(upstream.body.stream, true);
+        const frames = parseSse(result.text);
+        const text = frames.map(frame => frame.choices?.[0]?.delta?.content ?? frame.delta?.text ?? "").join("");
+        assert.equal(text, "ok part two!", `${client} from ${events[start].type}`);
+        assert.equal(frames.filter(frame => frame.type === "message_stop" || frame.choices?.[0]?.finish_reason === "stop").length, 1);
+      }
+    }
+  });
+});
+
+test("Messages tool blocks with no JSON deltas retain the input, including an empty object", async () => {
+  await withFidelityContext(async ({ ctx, setUpstream }) => {
+    const tools = messagesToolStream([
+      { id: "a", name: "ping", deltas: [] },
+      { id: "b", name: "lookup", deltas: [] },
+      { id: "c", name: "lookup", deltas: ['{"city":"Rome"}'] }
+    ]);
+    tools.events.find(event => event.content_block?.id === "b").content_block.input = { city: "Paris" };
+    setUpstream(() => tools);
+    for (const client of ["chat/completions", "responses"]) {
+      const result = await ctx.publicRequest(`/v1/${client}`, { method: "POST", json: {
+        model: "fidelity-messages", stream: true, ...(client === "responses" ? { input: "test" } : { messages: [{ role: "user", content: "test" }] })
+      } });
+      assert.equal(result.status, 200, result.text);
+      const frames = parseSse(result.text);
+      const args = ["", "", ""];
+      for (const frame of frames) {
+        for (const tool of frame.choices?.[0]?.delta?.tool_calls || []) args[tool.index] += tool.function.arguments;
+        if (frame.type === "response.function_call_arguments.delta") args[frame.output_index] += frame.delta;
+      }
+      assert.deepEqual(args, ["{}", '{"city":"Paris"}', '{"city":"Rome"}']);
+      if (client === "responses") assert.deepEqual(frames.at(-1).response.output.map(call => call.arguments), args);
+    }
+  });
+});
+
+test("Messages cache-write TTL counters reach both JSON and SSE OpenAI clients", async () => {
+  await withFidelityContext(async ({ ctx, setUpstream }) => {
+    const fixture = messagesCompleted();
+    const cache = { cache_read_input_tokens: 0, cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral_1h_input_tokens: 50 } };
+    Object.assign(fixture.json.usage, cache);
+    Object.assign(fixture.events[0].message.usage, cache);
+    setUpstream(() => fixture);
+    for (const client of ["chat/completions", "responses"]) {
+      const chat = client === "chat/completions";
+      for (const stream of [false, true]) {
+        const result = await ctx.publicRequest(`/v1/${client}`, { method: "POST", json: {
+          model: "fidelity-messages", stream,
+          ...(chat ? { messages: [{ role: "user", content: "test" }], ...(stream && { stream_options: { include_usage: true } }) } : { input: "test" })
+        } });
+        assert.equal(result.status, 200, result.text);
+        const last = stream ? parseSse(result.text).at(-1) : result.json;
+        assert.deepEqual((last.response ?? last).usage, chat
+          ? { prompt_tokens: 153, completion_tokens: 2, total_tokens: 155, prompt_tokens_details: { cached_tokens: 0 } }
+          : { input_tokens: 153, output_tokens: 2, total_tokens: 155, input_tokens_details: { cached_tokens: 0 } });
+      }
+    }
+  });
+});
+
+test("Responses reasoning with only opaque content replays as redacted Messages data", async () => {
+  await withFidelityContext(async ({ ctx, setUpstream, upstreamCalls }) => {
+    setUpstream(messagesCompleted);
+    const { upstream, result } = await capture(ctx, upstreamCalls, "/v1/responses", {
+      model: "fidelity-messages", input: [
+        { role: "user", content: "hi" },
+        { type: "reasoning", summary: [], encrypted_content: "opaque" },
+        { type: "reasoning", summary: [{ type: "summary_text", text: "checked" }], encrypted_content: "signature" },
+        { role: "user", content: "continue" }
+      ]
+    }, "fidelity-messages-deployment");
+    assert.equal(result.status, 200, result.text);
+    assert.ok(upstream.url.endsWith("/messages"));
+    assert.deepEqual(upstream.body.messages[1].content, [
+      { type: "redacted_thinking", data: "opaque" },
+      { type: "thinking", thinking: "checked", signature: "signature" }
+    ]);
+  });
+});
+
 test("Chat tool-result text arrays reach the Responses upstream as function_call_output text", async () => {
   await withFidelityContext(async ({ ctx, setUpstream, setProtocolShim, upstreamCalls }) => {
     setUpstream(responsesCompleted);

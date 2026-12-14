@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { getDefaultProtocolProfile, getDescriptorProtocolProfile } from "../model-catalog.js";
+import { projectOpenAIUsage } from "../usage.js";
 
 const SHIM_PROTOCOLS = new Set(["chat/completions", "responses", "messages"]);
 const TEXT_CONTENT_TYPES = new Set(["text", "input_text", "output_text"]);
@@ -2292,6 +2294,15 @@ function buildAnthropicMessagesFromChat(messages) {
   return { messages: output, system: systemParts.join("\n\n") };
 }
 
+function responsesReasoningToAnthropic(item) {
+  const thinking = (Array.isArray(item.summary) ? item.summary : [])
+    .filter(part => part?.type === "summary_text" && typeof part.text === "string")
+    .map(part => part.text).join("");
+  const signature = item.encrypted_content;
+  if (thinking) return { type: "thinking", thinking, ...(typeof signature === "string" && { signature }) };
+  return typeof signature === "string" ? { type: "redacted_thinking", data: signature } : null;
+}
+
 function buildAnthropicMessagesFromResponses(input) {
   const messages = [];
   const systemParts = [];
@@ -2303,15 +2314,8 @@ function buildAnthropicMessagesFromResponses(input) {
     }
     if (!item || typeof item !== "object") continue;
     if (item.type === "reasoning") {
-      const thinking = (Array.isArray(item.summary) ? item.summary : [])
-        .filter((part) => part?.type === "summary_text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("");
-      appendAnthropicMessage(messages, "assistant", [{
-        type: "thinking",
-        thinking,
-        ...(typeof item.encrypted_content === "string" ? { signature: item.encrypted_content } : {})
-      }]);
+      const block = responsesReasoningToAnthropic(item);
+      if (block) appendAnthropicMessage(messages, "assistant", [block]);
       continue;
     }
     if (item.type === "function_call" && item.name) {
@@ -2728,7 +2732,7 @@ export function mapResponsesJsonToChatCompletion(payload, modelId) {
     }
   }
   return {
-    id: payload?.id || `chatcmpl_${created}`,
+    id: payload?.id || `chatcmpl_${randomUUID()}`,
     object: "chat.completion",
     created,
     model: modelId || payload?.model,
@@ -2744,17 +2748,7 @@ export function mapResponsesJsonToChatCompletion(payload, modelId) {
         finish_reason: payload?.status === "incomplete" ? "length" : toolCalls.length ? "tool_calls" : "stop"
       }
     ],
-    usage: payload?.usage ? (() => {
-      const promptTokens = payload.usage.input_tokens ?? payload.usage.prompt_tokens ?? 0;
-      const completionTokens = payload.usage.output_tokens ?? payload.usage.completion_tokens ?? 0;
-      return {
-      prompt_tokens: promptTokens,
-      completion_tokens: completionTokens,
-      total_tokens: payload.usage.total_tokens ?? payload.usage.total ?? promptTokens + completionTokens,
-      ...(payload.usage.input_tokens_details ? { prompt_tokens_details: payload.usage.input_tokens_details } : {}),
-      ...(payload.usage.output_tokens_details ? { completion_tokens_details: payload.usage.output_tokens_details } : {})
-      };
-    })() : undefined
+    usage: projectOpenAIUsage(payload?.usage, "chat/completions", "responses")
   };
 }
 
@@ -2762,7 +2756,7 @@ export function mapChatCompletionJsonToResponses(payload, modelId) {
   const choice = payload?.choices?.[0] || {};
   const message = choice.message || {};
   const text = message.content ?? choice.text ?? "";
-  const responseId = payload?.id || `resp_${Math.floor(Date.now() / 1000)}`;
+  const responseId = payload?.id || `resp_${randomUUID()}`;
   const output = [];
   if (typeof message.reasoning_content === "string" && message.reasoning_content) {
     output.push({
@@ -2792,17 +2786,7 @@ export function mapChatCompletionJsonToResponses(payload, modelId) {
     });
   }
   const termination = chatFinishReasonToResponsesTermination(choice.finish_reason);
-  const usage = payload?.usage ? (() => {
-    const inputTokens = payload.usage.prompt_tokens ?? payload.usage.input_tokens ?? 0;
-    const outputTokens = payload.usage.completion_tokens ?? payload.usage.output_tokens ?? 0;
-    return {
-    input_tokens: inputTokens,
-    output_tokens: outputTokens,
-    total_tokens: payload.usage.total_tokens ?? payload.usage.total ?? inputTokens + outputTokens,
-    ...(payload.usage.prompt_tokens_details ? { input_tokens_details: payload.usage.prompt_tokens_details } : {}),
-    ...(payload.usage.completion_tokens_details ? { output_tokens_details: payload.usage.completion_tokens_details } : {})
-    };
-  })() : undefined;
+  const usage = projectOpenAIUsage(payload?.usage, "responses", "chat/completions");
   return {
     id: responseId,
     object: "response",
@@ -2852,23 +2836,8 @@ export function mapMessagesJsonToChatCompletion(payload, modelId) {
       });
     }
   }
-  const usage = payload?.usage ? (() => {
-    const uncachedInputTokens = payload.usage.input_tokens ?? 0;
-    const cachedTokens = payload.usage.cache_read_input_tokens ?? payload.usage.cached_tokens ?? 0;
-    const cacheCreationTokens = payload.usage.cache_creation_input_tokens ?? 0;
-    const promptTokens = uncachedInputTokens + cachedTokens + cacheCreationTokens;
-    const completionTokens = payload.usage.output_tokens ?? 0;
-    return {
-      prompt_tokens: promptTokens,
-      completion_tokens: completionTokens,
-      total_tokens: payload.usage.total_tokens ?? promptTokens + completionTokens,
-      ...((payload.usage.cache_read_input_tokens ?? payload.usage.cached_tokens) != null
-        ? { prompt_tokens_details: { cached_tokens: cachedTokens } }
-        : {})
-    };
-  })() : undefined;
   return {
-    id: payload?.id || `chatcmpl_${Math.floor(Date.now() / 1000)}`,
+    id: payload?.id || `chatcmpl_${randomUUID()}`,
     object: "chat.completion",
     created: payload?.created_at || Math.floor(Date.now() / 1000),
     model: modelId || payload?.model,
@@ -2882,7 +2851,7 @@ export function mapMessagesJsonToChatCompletion(payload, modelId) {
       },
       finish_reason: anthropicStopReasonToChat(payload?.stop_reason, toolCalls.length > 0)
     }],
-    usage
+    usage: projectOpenAIUsage(payload?.usage, "chat/completions", "messages")
   };
 }
 
@@ -2918,7 +2887,7 @@ export function mapChatCompletionJsonToMessages(payload, modelId) {
     };
   })() : undefined;
   return {
-    id: payload?.id || `msg_${Math.floor(Date.now() / 1000)}`,
+    id: payload?.id || `msg_${randomUUID()}`,
     type: "message",
     role: "assistant",
     model: modelId || payload?.model,
@@ -2930,7 +2899,7 @@ export function mapChatCompletionJsonToMessages(payload, modelId) {
 }
 
 export function mapMessagesJsonToResponses(payload, modelId, { includeEncryptedContent = false } = {}) {
-  const responseId = payload?.id || `resp_${Math.floor(Date.now() / 1000)}`;
+  const responseId = payload?.id || `resp_${randomUUID()}`;
   const output = [];
   let messageContent = [];
   let messageItemIndex = 0;
@@ -2973,7 +2942,7 @@ export function mapMessagesJsonToResponses(payload, modelId, { includeEncryptedC
       const summaryText = block.type === "thinking" && typeof block.thinking === "string" ? block.thinking : "";
       const encryptedContent = block.type === "thinking" ? block.signature : block.data;
       output.push({
-        id: `rs_${payload?.id || "message"}_${index}`,
+        id: `rs_${responseId}_${index}`,
         type: "reasoning",
         summary: summaryText ? [{ type: "summary_text", text: summaryText }] : [],
         ...(includeEncryptedContent && typeof encryptedContent === "string"
@@ -2984,13 +2953,6 @@ export function mapMessagesJsonToResponses(payload, modelId, { includeEncryptedC
   }
   flushMessage();
 
-  const inputTokens = payload?.usage
-    ? (payload.usage.input_tokens ?? 0)
-      + (payload.usage.cache_read_input_tokens ?? payload.usage.cached_tokens ?? 0)
-      + (payload.usage.cache_creation_input_tokens ?? 0)
-    : 0;
-  const outputTokens = payload?.usage?.output_tokens ?? 0;
-  const cachedTokens = payload?.usage?.cache_read_input_tokens ?? payload?.usage?.cached_tokens;
   const incomplete = payload?.stop_reason === "max_tokens";
   return {
     id: responseId,
@@ -3008,12 +2970,7 @@ export function mapMessagesJsonToResponses(payload, modelId, { includeEncryptedC
       .map((part) => part.text)
       .join(""),
     parallel_tool_calls: true,
-    usage: payload?.usage ? {
-      input_tokens: inputTokens,
-      output_tokens: outputTokens,
-      total_tokens: payload.usage.total_tokens ?? inputTokens + outputTokens,
-      ...(cachedTokens != null ? { input_tokens_details: { cached_tokens: cachedTokens } } : {})
-    } : undefined
+    usage: projectOpenAIUsage(payload?.usage, "responses", "messages")
   };
 }
 
@@ -3044,19 +3001,8 @@ export function mapResponsesJsonToMessages(payload, modelId) {
       continue;
     }
     if (item?.type === "reasoning") {
-      const thinking = (Array.isArray(item.summary) ? item.summary : [])
-        .filter((part) => part?.type === "summary_text" && typeof part.text === "string")
-        .map((part) => part.text)
-        .join("");
-      if (thinking) {
-        content.push({
-          type: "thinking",
-          thinking,
-          ...(typeof item.encrypted_content === "string" ? { signature: item.encrypted_content } : {})
-        });
-      } else if (typeof item.encrypted_content === "string") {
-        content.push({ type: "redacted_thinking", data: item.encrypted_content });
-      }
+      const block = responsesReasoningToAnthropic(item);
+      if (block) content.push(block);
     }
   }
   if (
@@ -3072,7 +3018,7 @@ export function mapResponsesJsonToMessages(payload, modelId) {
   const cachedTokens = payload?.usage?.input_tokens_details?.cached_tokens ?? payload?.usage?.cached_tokens;
   const incompleteReason = payload?.incomplete_details?.reason;
   return {
-    id: payload?.id || `msg_${Math.floor(Date.now() / 1000)}`,
+    id: payload?.id || `msg_${randomUUID()}`,
     type: "message",
     role: "assistant",
     model: modelId || payload?.model,

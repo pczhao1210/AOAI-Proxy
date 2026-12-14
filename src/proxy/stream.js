@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { markErrorWithCode, toAnthropicErrorType } from "./reliability.js";
-import { getUsageTotals } from "../usage.js";
+import { getUsageTotals, projectOpenAIUsage } from "../usage.js";
 import { chatFinishReasonToResponsesTermination, getProtocolShimStreamCompatibilityIssue } from "./shim.js";
 
 const MAX_SSE_EVENT_BYTES = 8 * 1024 * 1024;
@@ -418,14 +419,15 @@ function emitOutputDeltas(json, onContent) {
 
 function normalizeAnthropicUsage(usage) {
   if (!usage || typeof usage !== "object") return null;
-  const cacheReadTokens = Number(usage.cached_tokens ?? usage.cache_read_input_tokens ?? 0);
+  const cacheReadTokens = usage.cache_read_input_tokens ?? usage.cached_tokens;
   // Messages usage has no native total; derive it from the current counters (including cache-write TTL
   // breakdowns) so a previously synthesized total never goes stale and JSON/SSE accounting agree.
   const { total_tokens: _staleTotal, ...counters } = usage;
+  if (cacheReadTokens != null) counters.cache_read_input_tokens = cacheReadTokens;
   return {
     ...usage,
     total_tokens: getUsageTotals(counters).totalTokens,
-    cached_tokens: cacheReadTokens
+    ...(cacheReadTokens != null && { cached_tokens: Number(cacheReadTokens) })
   };
 }
 
@@ -436,30 +438,6 @@ function cachedTokensFromUsage(usage) {
     ?? usage.cache_read_input_tokens
     ?? usage.cached_tokens
     ?? 0;
-}
-
-function normalizeChatUsage(usage) {
-  if (!usage || typeof usage !== "object") return null;
-  const cachedTokens = Number(usage.cache_read_input_tokens ?? usage.cached_tokens ?? 0);
-  const cacheCreationTokens = Number(usage.cache_creation_input_tokens ?? 0);
-  const hasAnthropicBreakdown = usage.cache_read_input_tokens != null
-    || usage.cache_creation_input_tokens != null;
-  const sourcePromptTokens = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
-  const promptTokens = hasAnthropicBreakdown
-    ? sourcePromptTokens + cachedTokens + cacheCreationTokens
-    : sourcePromptTokens;
-  const completionTokens = Number(usage.completion_tokens ?? usage.output_tokens ?? 0);
-  const promptDetails = usage.prompt_tokens_details
-    ?? usage.input_tokens_details
-    ?? (cachedTokens > 0 ? { cached_tokens: cachedTokens } : null);
-  const completionDetails = usage.completion_tokens_details ?? usage.output_tokens_details;
-  return {
-    prompt_tokens: promptTokens,
-    completion_tokens: completionTokens,
-    total_tokens: Number(usage.total_tokens ?? usage.total ?? promptTokens + completionTokens),
-    ...(promptDetails ? { prompt_tokens_details: promptDetails } : {}),
-    ...(completionDetails ? { completion_tokens_details: completionDetails } : {})
-  };
 }
 
 function mergeUsageSnapshot(current, update) {
@@ -762,6 +740,59 @@ export async function streamPassthrough({
   return { ok: true, firstChunkSeen };
 }
 
+function createResponsesTextProjector() {
+  // Done and terminal snapshots repeat the deltas. Retain offsets, not another copy of the stream.
+  const items = new Map();
+  let emitted = false;
+  function offsets(id, index) {
+    const position = index ?? (id ? undefined : 0);
+    const parts = items.get(id) ?? items.get(position) ?? new Map();
+    if (id) items.set(id, parts);
+    if (position != null) items.set(position, parts);
+    return parts;
+  }
+  function append(parts, index, text, delta = false) {
+    if (typeof text !== "string" || !text) return "";
+    const previous = parts.get(index) ?? 0;
+    const next = delta ? text : text.slice(previous);
+    parts.set(index, previous + next.length);
+    emitted = true;
+    return next;
+  }
+  function completePart(parts, index, part) {
+    return part?.type === "output_text" || part?.type === "text" ? append(parts, index, part.text) : "";
+  }
+  function completeItem(item, index) {
+    if (item?.type !== "message" || !Array.isArray(item.content)) return "";
+    const parts = offsets(item.id, index);
+    return item.content.map((part, i) => completePart(parts, i, part)).join("");
+  }
+  return event => {
+    const index = event?.content_index ?? 0;
+    switch (event?.type) {
+      case "response.output_item.added":
+        if (event.item?.type === "message") offsets(event.item.id, event.output_index);
+        return "";
+      case "response.output_text.delta":
+        return append(offsets(event.item_id, event.output_index), index, event.delta, true);
+      case "response.output_text.done":
+        return append(offsets(event.item_id, event.output_index), index, event.text);
+      case "response.content_part.done":
+        return completePart(offsets(event.item_id, event.output_index), index, event.part);
+      case "response.output_item.done":
+        return completeItem(event.item, event.output_index);
+      case "response.completed":
+      case "response.incomplete": {
+        const response = event.response;
+        const text = Array.isArray(response?.output) ? response.output.map(completeItem).join("") : "";
+        return !emitted && typeof response?.output_text === "string" ? response.output_text : text;
+      }
+      default:
+        return "";
+    }
+  };
+}
+
 export async function streamShim({
   upstreamResponse,
   reply,
@@ -793,14 +824,16 @@ export async function streamShim({
   const cancellation = createStreamCancellation(reply.raw, reader, () => { clientDisconnected = true; });
   const { writeSse, writeAnthropicSse, writeSseDone, writeSseKeepAlive } = createSseWriters(cancellation.signal);
   const created = Math.floor(Date.now() / 1000);
-  const streamId = `chatcmpl_${created}`;
+  const uid = randomUUID();
+  const streamId = `chatcmpl_${uid}`;
+  const projectText = backendRouteKey === "responses" ? createResponsesTextProjector() : null;
   const toolCallMap = new Map();
   let toolCallIndex = 0;
   let sawToolCall = false;
   let usageRecorded = false;
   let pendingUsage = null;
   let resolvedModel = modelId;
-  let reverseResponseId = `resp_${created}`;
+  let reverseResponseId = `resp_${uid}`;
   let reverseSequenceNumber = 0;
   let reverseEnvelopeStarted = false;
   let reverseCompleted = false;
@@ -815,7 +848,7 @@ export async function streamShim({
   const anthropicSourceBlocks = new Map();
   let messagesEnvelopeStarted = false;
   let messagesCompleted = false;
-  let messagesId = `msg_${created}`;
+  let messagesId = `msg_${uid}`;
   let messagesUsage = null;
   let messagesStopReason = null;
   let messagesNextBlockIndex = 0;
@@ -848,7 +881,7 @@ export async function streamShim({
       model: resolvedModel,
       choices: [{ index: 0, delta: {}, finish_reason: finishReason }]
     });
-    const chatUsage = includeChatStreamUsage ? normalizeChatUsage(pendingUsage) : null;
+    const chatUsage = includeChatStreamUsage ? projectOpenAIUsage(pendingUsage, routeKey, backendRouteKey) : null;
     if (chatUsage) {
       await writeSse(reply.raw, {
         id: streamId,
@@ -921,31 +954,6 @@ export async function streamShim({
       }]
     });
   };
-  const buildReverseUsage = () => {
-    if (!reverseUsage) return null;
-    const cachedTokens = cachedTokensFromUsage(reverseUsage);
-    const cacheCreationTokens = reverseUsage.cache_creation_input_tokens ?? 0;
-    const hasAnthropicBreakdown = reverseUsage.cache_read_input_tokens != null
-      || reverseUsage.cache_creation_input_tokens != null;
-    const baseInputTokens = reverseUsage.prompt_tokens ?? reverseUsage.input_tokens ?? 0;
-    const inputTokens = hasAnthropicBreakdown
-      ? baseInputTokens + cachedTokens + cacheCreationTokens
-      : baseInputTokens;
-    const outputTokens = reverseUsage.completion_tokens ?? reverseUsage.output_tokens ?? 0;
-    return {
-    input_tokens: inputTokens,
-    output_tokens: outputTokens,
-    total_tokens: reverseUsage.total_tokens ?? reverseUsage.total ?? inputTokens + outputTokens,
-    ...(reverseUsage.prompt_tokens_details
-      ? { input_tokens_details: reverseUsage.prompt_tokens_details }
-      : reverseUsage.input_tokens_details
-        ? { input_tokens_details: reverseUsage.input_tokens_details }
-        : cachedTokens > 0
-          ? { input_tokens_details: { cached_tokens: cachedTokens } }
-          : {}),
-    ...(reverseUsage.completion_tokens_details ? { output_tokens_details: reverseUsage.completion_tokens_details } : {})
-    };
-  };
   const buildReverseResponse = (status, output = [], incompleteReason = "max_output_tokens") => ({
     id: reverseResponseId,
     object: "response",
@@ -961,7 +969,7 @@ export async function streamShim({
       .map((item) => item.text)
       .join(""),
     parallel_tool_calls: true,
-    usage: buildReverseUsage()
+    usage: projectOpenAIUsage(reverseUsage, routeKey, backendRouteKey) ?? null
   });
   const writeResponsesEvent = async (event) => {
     await writeSse(reply.raw, {
@@ -989,7 +997,7 @@ export async function streamShim({
     await ensureReverseEnvelope();
     const textItem = {
       kind: "message",
-      id: reverseTextItems.size === 0 ? `msg_${created}` : `msg_${created}_${reverseTextItems.size}`,
+      id: reverseTextItems.size === 0 ? `msg_${uid}` : `msg_${uid}_${reverseTextItems.size}`,
       outputIndex: reverseOutputItems.length,
       text: ""
     };
@@ -1021,7 +1029,7 @@ export async function streamShim({
     await ensureReverseEnvelope();
     const item = {
       kind: "reasoning",
-      id: sourceBlock.id || `rs_${created}_${blockIndex}`,
+      id: sourceBlock.id || `rs_${uid}_${blockIndex}`,
       outputIndex: reverseOutputItems.length,
       summary: "",
       encryptedContent: sourceBlock.signature || sourceBlock.data || "",
@@ -1066,10 +1074,10 @@ export async function streamShim({
       return existing;
     }
     await ensureReverseEnvelope();
-    const callId = toolDelta?.id || `call_${created}_${toolIndex}`;
+    const callId = toolDelta?.id || `call_${uid}_${toolIndex}`;
     const item = {
       kind: "function_call",
-      id: `fc_${created}_${toolIndex}`,
+      id: `fc_${uid}_${toolIndex}`,
       callId,
       name: toolDelta?.function?.name || "",
       arguments: "",
@@ -1090,6 +1098,20 @@ export async function streamShim({
       }
     });
     return item;
+  };
+  const writeSourceToolArguments = async (block, delta) => {
+    if (!delta) return;
+    block.initialInput = undefined;
+    if (block.chatTool) return writeChatToolArguments(block.chatTool, delta);
+    const item = block.reverseTool;
+    onContent?.(delta, "tool");
+    item.arguments += delta;
+    await writeResponsesEvent({
+      type: "response.function_call_arguments.delta", item_id: item.id, output_index: item.outputIndex, delta
+    });
+  };
+  const finishSourceTool = async block => {
+    if (block?.initialInput != null) await writeSourceToolArguments(block, JSON.stringify(block.initialInput));
   };
   const finishResponsesStream = async () => {
     if (reverseCompleted) return;
@@ -1279,7 +1301,7 @@ export async function streamShim({
     const newBlock = {
       index: messagesNextBlockIndex,
       id: tool.id || "",
-      fallbackId: tool.fallbackId || `toolu_${created}_${messagesToolBlocks.size}`,
+      fallbackId: tool.fallbackId || `toolu_${uid}_${messagesToolBlocks.size}`,
       name: tool.name || "",
       pendingArguments: "",
       argumentsEmitted: false,
@@ -1489,10 +1511,7 @@ export async function streamShim({
             const sourceBlock = evt?.content_block || {};
             const block = {
               type: sourceBlock.type,
-              id: sourceBlock.id,
-              name: sourceBlock.name,
-              reasoningItem: null,
-              toolIndex: null
+              reasoningItem: null
             };
             anthropicSourceBlocks.set(evt?.index, block);
             if ((sourceBlock.type === "thinking" || sourceBlock.type === "redacted_thinking") && routeKey === "responses") {
@@ -1502,33 +1521,15 @@ export async function streamShim({
               }
             }
             if (sourceBlock.type === "tool_use") {
-              block.toolIndex = toolCallIndex;
-              toolCallIndex += 1;
-              sawToolCall = true;
+              block.initialInput = sourceBlock.input;
               if (routeKey === "chat/completions") {
-                await writeSse(reply.raw, {
-                  id: streamId,
-                  object: "chat.completion.chunk",
-                  created,
-                  model: resolvedModel,
-                  choices: [{
-                    index: 0,
-                    delta: {
-                      tool_calls: [{
-                        index: block.toolIndex,
-                        id: block.id,
-                        type: "function",
-                        function: { name: block.name || "", arguments: "" }
-                      }]
-                    },
-                    finish_reason: null
-                  }]
-                });
+                block.chatTool = { ...newChatToolEntry(), id: sourceBlock.id, name: sourceBlock.name };
+                await ensureChatToolStarted(block.chatTool);
               } else {
-                await ensureReverseToolItem({
-                  index: block.toolIndex,
-                  id: block.id,
-                  function: { name: block.name || "" }
+                block.reverseTool = await ensureReverseToolItem({
+                  index: toolCallIndex++,
+                  id: sourceBlock.id,
+                  function: { name: sourceBlock.name || "" }
                 });
               }
             }
@@ -1607,41 +1608,13 @@ export async function streamShim({
               && typeof evt.delta.partial_json === "string"
               && sourceBlock?.type === "tool_use"
             ) {
-              const delta = evt.delta.partial_json;
-              if (routeKey === "chat/completions") {
-                onContent?.(delta, "tool");
-                await writeSse(reply.raw, {
-                  id: streamId,
-                  object: "chat.completion.chunk",
-                  created,
-                  model: resolvedModel,
-                  choices: [{
-                    index: 0,
-                    delta: {
-                      tool_calls: [{
-                        index: sourceBlock.toolIndex,
-                        function: { arguments: delta }
-                      }]
-                    },
-                    finish_reason: null
-                  }]
-                });
-              } else {
-                onContent?.(delta, "tool");
-                const toolItem = await ensureReverseToolItem({
-                  index: sourceBlock.toolIndex,
-                  id: sourceBlock.id,
-                  function: { name: sourceBlock.name || "" }
-                });
-                toolItem.arguments += delta;
-                await writeResponsesEvent({
-                  type: "response.function_call_arguments.delta",
-                  item_id: toolItem.id,
-                  output_index: toolItem.outputIndex,
-                  delta
-                });
-              }
+              await writeSourceToolArguments(sourceBlock, evt.delta.partial_json);
             }
+            continue;
+          }
+          if (eventType === "content_block_stop") {
+            await finishSourceTool(anthropicSourceBlocks.get(evt.index));
+            anthropicSourceBlocks.delete(evt.index);
             continue;
           }
           if (eventType === "message_delta") {
@@ -1663,6 +1636,7 @@ export async function streamShim({
           }
           if (eventType === "message_stop") {
             sourceTerminalSeen = true;
+            for (const block of anthropicSourceBlocks.values()) await finishSourceTool(block);
             if (!usageRecorded && anthropicSourceUsage) {
               anthropicSourceUsage = normalizeAnthropicUsage(anthropicSourceUsage);
               maybeRecordUsage(anthropicSourceUsage);
@@ -1694,9 +1668,9 @@ export async function streamShim({
             if (evt?.response?.id && !messagesEnvelopeStarted) {
               messagesId = String(evt.response.id).replace(/^resp/, "msg");
             }
-            if (evt?.type === "response.output_text.delta") {
-              await writeMessagesTextDelta(evt?.delta ?? "");
-            } else if (evt?.type === "response.reasoning_summary_text.delta") {
+            const text = projectText(evt);
+            if (text) await writeMessagesTextDelta(text);
+            if (evt?.type === "response.reasoning_summary_text.delta") {
               await writeMessagesThinkingDelta(evt?.delta ?? "");
             } else if (evt?.type === "response.output_item.added" || evt?.type === "response.output_item.done") {
               const item = evt?.item;
@@ -1784,19 +1758,20 @@ export async function streamShim({
           updateResolvedModel(evt?.model || evt?.response?.model);
           maybeRecordUsage(evt?.usage);
           const t = evt?.type;
-          if (t === "error" || t === "response.failed") {
-            providerError = buildProviderStreamError(evt);
-            break;
-          } else if (t === "response.output_text.delta") {
-            const delta = evt?.delta ?? "";
-            onContent?.(delta, "text");
+          const text = projectText(evt);
+          if (text) {
+            onContent?.(text, "text");
             await writeSse(reply.raw, {
               id: streamId,
               object: "chat.completion.chunk",
               created,
               model: resolvedModel,
-              choices: [{ index: 0, delta: { content: delta }, finish_reason: null }]
+              choices: [{ index: 0, delta: { content: text }, finish_reason: null }]
             });
+          }
+          if (t === "error" || t === "response.failed") {
+            providerError = buildProviderStreamError(evt);
+            break;
           } else if (t === "response.reasoning_summary_text.delta") {
             const delta = evt?.delta ?? "";
             if (delta) {

@@ -1940,6 +1940,19 @@ test("Responses-to-Chat shim preserves UTF-8 and emits one terminal frame", asyn
   assert.equal((raw.output.match(/data: \[DONE\]/g) || []).length, 1);
 });
 
+test("concurrent shim streams use distinct Chat completion IDs stable across chunks", async t => {
+  t.mock.method(Date, "now", () => 1788000000000);
+  const source = encodeEvents([{ type: "response.output_text.delta", delta: "hi" }, { type: "response.completed" }]);
+  const streams = await Promise.all([runResponsesToChatShim(source), runResponsesToChatShim(source)]);
+  const ids = streams.map(({ raw }) => {
+    const chunks = raw.output.split("\n\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
+    assert.equal(chunks.length, 2);
+    assert.equal(chunks[0].id, chunks[1].id);
+    return chunks[0].id;
+  });
+  assert.notEqual(ids[0], ids[1]);
+});
+
 test("protocol shim ignores events after the source terminal marker", async () => {
   const source = Buffer.from(
     `data: ${JSON.stringify({ type: "response.output_text.delta", delta: "ok" })}\n\n`

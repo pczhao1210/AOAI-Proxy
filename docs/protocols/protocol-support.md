@@ -101,6 +101,9 @@ Copilot 渠道只承接经连接发现并勾选的文本协议。已识别的 `/
 - `compatibility.protocolShim.rejectLossyRequests` 和 `rejectLossyResponses` 默认均为 `false`；兼容模式允许有损尽力转换并记录 `proxy.protocol_shim_lossy_conversion`，需要无损边界时可显式开启严格拒绝；后者同时控制 JSON 与 SSE 响应。
 - 配置版本 2 升级到版本 3 时，会删除 GPT-5.6 Luna/Sol/Terra 的精确旧模板 wildcard `{ "*": "responses" }`；其他显式路由覆盖仍必须通过匹配 Catalog 定义的 target allowlist。
 - Chat 跨协议流支持代理侧模拟 `stream_options.include_usage`；代理会在 `[DONE]` 前生成 Chat usage chunk，其他未知 stream option 仍按有损策略处理。
+- 请求策略不允许 `stream: true` 时，即使开启丢弃不支持参数也会在上游调用前返回 400，避免把普通 JSON 当成 SSE。转换生成的流 ID 在同一请求内稳定，不依赖秒级时间戳。
+- Responses 转 Chat/Messages 对每个输出项的文本分片分别记录已输出长度，按 `done` 和最终快照补齐未发送的文本，不重复输出。单独的 `done` 仍不是成功终态。Messages 工具块若未产生参数增量，则使用起始 `input`（包括 `{}`）。
+- Messages 转 Chat/Responses 的 JSON 和流式用量均计入缓存写入；没有写入总数时使用完整的 5 分钟和 1 小时明细。Responses 回放只有密文而无可见摘要的推理项时，保留为 `redacted_thinking`。
 - 跨协议 SSE 当前只解释 `data:` 内容；`event`、`id`、`retry` 等字段只会在原生流的原始 frame 中被保留，不参与 shim 状态机。
 
 ---
@@ -131,7 +134,7 @@ MAI 转写排障：若上游返回 HTTP 400、`InvalidRequest` / `Enhanced mode 
 
 multipart 保留文件字节、名称、MIME、字段重复顺序以及 JSON 字符串精度；允许文件在 `model` 前，但重复 model 属于授权歧义，调用上游前拒绝。代理不转码、不重采样、不自动分片长文件。响应按真实 Content-Type 保留二进制、JSON、文本/SRT/VTT 或原生 SSE；chunked audio 不等于 SSE，也不要求 `stream=true`。
 
-TTS/转写 SSE 分别观察 `speech.audio.done`、`transcript.text.done` 或 provider error；缺少成功终态不当作完整响应。断开取消上游；响应超限或输出后失败中止传输，不往音频追加 JSON，不重试不可重放的媒体请求。
+TTS/转写 SSE 分别观察 `speech.audio.done`、`transcript.text.done` 或 provider error；支持 LF、CRLF、CR 行尾，并在 EOF 处理解析器剩余事件。缺少成功终态不当作完整响应。断开取消上游；响应超限或输出后失败中止传输，不往音频追加 JSON，不重试不可重放的媒体请求。
 
 MAI Voice 兼容入口把 `input` 当纯文本安全编码成 SSML；不把 `alloy` 猜成 Azure voice。已映射 `mp3`、`wav`、`pcm` 输出格式，不做本地转码。原生入口接收 `application/ssml+xml` 和 `X-Microsoft-OutputFormat`，验证每个 voice、拒绝外部实体后保留 SSML。MAI 转写兼容入口只映射同步 `json`/`text`，不伪造时间戳、SSE 或翻译；原生入口保留完整 definition/结果。无法映射的兼容字段使用现有 strict/loss 策略。
 

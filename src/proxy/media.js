@@ -1,7 +1,7 @@
 import { Readable, Transform, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { getUpstreamAuthHeaders } from "../auth.js";
-import { acquireRequestGovernance, checkConsumerModelAccess, checkUnmeteredRequestAccess } from "../governance.js";
+import { acquireRequestGovernance, checkConsumerModelAccess, checkUnmeteredRequestAccess, noteGovernanceError } from "../governance.js";
 import { resolveModelDescriptor } from "../model-catalog.js";
 import { getRequestContext } from "../request-context.js";
 import { findModel, findUpstream, isPublicRouteEnabled, resolveRoutePlan } from "./routing.js";
@@ -133,6 +133,20 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
     const terminalType = routeKey === "audio/speech" ? "speech.audio.done" : "transcript.text.done";
     let terminalSeen = false;
     let providerErrorSeen = false;
+    const observeEvents = events => {
+      for (const event of events) {
+        let payload;
+        try { payload = JSON.parse(event.payload); } catch { continue; }
+        if (payload?.type === terminalType) {
+          terminalSeen = true;
+          usageTracker.observe("terminal", payload.usage);
+        }
+        if (payload?.type === "error" || payload?.error) {
+          providerErrorSeen = true;
+          terminalSeen = true;
+        }
+      }
+    };
     let jsonChunks = !sseParser && response.headers.get("content-type")?.includes("application/json") ? [] : null;
     const bounded = new Transform({ transform(chunk, encoding, callback) {
       bytes += chunk.length;
@@ -144,24 +158,13 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
         else jsonChunks = null;
       }
       if (sseParser) {
-        for (const event of sseParser.feed(chunk)) {
-          let payload;
-          try { payload = JSON.parse(event.payload); } catch { continue; }
-          if (payload?.type === terminalType) {
-            terminalSeen = true;
-            usageTracker.observe("terminal", payload.usage);
-          }
-          if (payload?.type === "error" || payload?.error) {
-            providerErrorSeen = true;
-            terminalSeen = true;
-          }
-        }
-        if (sseParser.bufferedLength > Math.min(limit, 8 * 1024 * 1024)) {
-          return callback(mediaError(502, "UPSTREAM_STREAM_EVENT_TOO_LARGE", "Media SSE event exceeded its byte limit"));
-        }
+        try { observeEvents(sseParser.feed(chunk)); } catch (error) { return callback(error); }
       }
       callback(null, chunk);
     }, flush(callback) {
+      if (sseParser) {
+        try { observeEvents(sseParser.finish()); } catch (error) { return callback(error); }
+      }
       if (sseParser && response.ok && !terminalSeen) {
         return callback(mediaError(502, "UPSTREAM_INCOMPLETE_STREAM", "Media SSE ended without its terminal event"));
       }
@@ -229,6 +232,7 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
       if (lease && !completed) {
         const occurredAt = new Date().toISOString();
         recordError(model.id, { ...requestContext, occurredAt, keyId: consumer?.keyId });
+        noteGovernanceError(consumer);
         recordRuntimeError(config, {
           ...requestContext,
           occurredAt,
