@@ -9,7 +9,7 @@ import { applyConfiguredRequestPolicy } from "./request-policy.js";
 import { resolveUpstreamPolicy } from "./reliability.js";
 import { buildUpstreamHeaders } from "./upstream-headers.js";
 import { buildMediaMultipart, readMediaMultipart } from "./media-body.js";
-import { createRawSseParser } from "./stream.js";
+import { createRawSseParser } from "./sse.js";
 import { getAzureSpeechOperation, prepareAzureSpeechRequest, mapAzureTranscriptionResult } from "./azure-speech.js";
 import { createMediaUsageTracker } from "./media-usage.js";
 import { recordError, recordRequest } from "../stats.js";

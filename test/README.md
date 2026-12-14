@@ -109,7 +109,9 @@ three native JSON/SSE protocols: no 3xx response may forward credentials or cont
 a different target, including a same-origin target. SSE lifecycle checks enforce raw
 per-event byte limits before decoding and cancel/unlock readers on all exits.
 They also check linear split-event copying, bounded fragment storage, and frame
-ownership. The memory regression launches its own Node process with `--expose-gc`;
+ownership in the shared [SSE parser](../src/proxy/sse.js). The log suite covers
+UTF-8 cutoffs and counting all observed bytes after stream capture is full.
+The memory regression launches its own Node process with `--expose-gc`;
 it does not require that flag on the test runner.
 Request cleanup keeps client placeholder adaptation for optional controls while
 preserving literal text, tool data and JSON Schema enum/default/const values.

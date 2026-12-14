@@ -3,176 +3,8 @@ import { markErrorWithCode, toAnthropicErrorType } from "./reliability.js";
 import { getUsageTotals, projectOpenAIUsage } from "../usage.js";
 import { chatFinishReasonToResponsesTermination, getProtocolShimStreamCompatibilityIssue } from "./shim.js";
 
-const MAX_SSE_EVENT_BYTES = 8 * 1024 * 1024;
-
-function sseDataFromBlock(block) {
-  const dataLines = [];
-  for (const line of block.split(/\r\n|\r|\n/)) {
-    if (line === "data") {
-      dataLines.push("");
-    } else if (line.startsWith("data:")) {
-      const value = line.slice(5);
-      dataLines.push(value.startsWith(" ") ? value.slice(1) : value);
-    }
-  }
-  return dataLines.length ? dataLines.join("\n") : null;
-}
-
-function createSseDataParser() {
-  const parser = createRawSseParser();
-  function* payloads(events) {
-    for (const event of events) if (event.payload != null) yield event.payload;
-  }
-  return {
-    feed: chunk => payloads(parser.feed(chunk)),
-    finish: () => payloads(parser.finish())
-  };
-}
-
-const LF = 0x0a;
-const CR = 0x0d;
-const EMPTY_BUFFER = Buffer.alloc(0);
-
-export function createRawSseParser({ maxEventBytes = MAX_SSE_EVENT_BYTES } = {}) {
-  let pending = EMPTY_BUFFER;
-  let pendingLength = 0;
-  const queue = [];
-  let queuedLength = 0;
-  const checkSize = length => {
-    if (length > maxEventBytes) {
-      throw markErrorWithCode(new Error("upstream SSE event exceeded buffer limit"), "UPSTREAM_STREAM_EVENT_TOO_LARGE");
-    }
-  };
-  const appendPending = (buf, length = buf.length) => {
-    const required = pendingLength + length;
-    checkSize(required);
-    if (required > pending.length) {
-      const capacity = Math.min(maxEventBytes, Math.max(required, pending.length ? pending.length * 2 : 4096));
-      // Own the storage rather than retaining one wrapper per fragment or a pooled slab.
-      const next = Buffer.allocUnsafeSlow(capacity);
-      pending.copy(next, 0, 0, pendingLength);
-      pending = next;
-    }
-    buf.copy(pending, pendingLength, 0, length);
-    pendingLength = required;
-  };
-  const takePending = () => {
-    const raw = pending.subarray(0, pendingLength);
-    // The consumer owns raw until it finishes writing; never reuse its backing buffer.
-    pending = EMPTY_BUFFER;
-    pendingLength = 0;
-    return raw;
-  };
-
-  // Event boundaries follow WHATWG SSE: lines end in LF, CR or CRLF, and an empty line ends the event.
-  // Scanner state survives chunk boundaries, so framing never depends on network chunking. A blank-line CR
-  // at the end of the available bytes waits for the next byte so a split CRLF stays inside its frame.
-  let lineStart = false;
-  let afterCR = false;
-  let boundaryCR = false;
-  // Cached search results for queue[0]: null = unknown, -1 = absent. Keeps scanning linear per chunk.
-  let nextLF = null;
-  let nextCR = null;
-  const shiftSearchCache = consumed => {
-    if (nextLF !== null && nextLF !== -1) nextLF = nextLF >= consumed ? nextLF - consumed : null;
-    if (nextCR !== null && nextCR !== -1) nextCR = nextCR >= consumed ? nextCR - consumed : null;
-  };
-  const findTerminator = (buf, pos) => {
-    if (nextLF !== -1 && (nextLF === null || nextLF < pos)) nextLF = buf.indexOf(LF, pos);
-    if (nextCR !== -1 && (nextCR === null || nextCR < pos)) nextCR = buf.indexOf(CR, pos);
-    if (nextLF === -1) return nextCR;
-    if (nextCR === -1) return nextLF;
-    return Math.min(nextLF, nextCR);
-  };
-  // Exclusive end offset in `buf` of the event in progress, or -1 when `buf` does not complete it.
-  const findEventEnd = buf => {
-    if (boundaryCR) {
-      boundaryCR = false;
-      return buf[0] === LF ? 1 : 0;
-    }
-    for (let pos = 0; ;) {
-      const terminator = findTerminator(buf, pos);
-      if (terminator === -1) {
-        if (pos < buf.length) lineStart = afterCR = false;
-        return -1;
-      }
-      if (terminator > pos) lineStart = afterCR = false;
-      pos = terminator + 1;
-      if (buf[terminator] === LF) {
-        if (afterCR) {
-          afterCR = false;
-        } else if (lineStart) {
-          lineStart = false;
-          return pos;
-        } else {
-          lineStart = true;
-        }
-        continue;
-      }
-      if (lineStart) {
-        lineStart = afterCR = false;
-        if (pos < buf.length) return buf[pos] === LF ? pos + 1 : pos;
-        boundaryCR = true;
-        return -1;
-      }
-      lineStart = afterCR = true;
-    }
-  };
-
-  // Parse lazily so terminal evidence stops interpretation of trailing bytes.
-  // Enforce the complete raw frame size before UTF-8 or JSON decoding; checking
-  // only the remaining buffer misses oversized events ending in this chunk.
-  function* drain(final = false) {
-    while (queue.length) {
-      const buf = queue[0];
-      const consumed = findEventEnd(buf);
-      if (consumed === -1) {
-        appendPending(buf);
-        queuedLength -= buf.length;
-        queue.shift();
-        nextLF = nextCR = null;
-        continue;
-      }
-      checkSize(pendingLength + consumed);
-      let raw;
-      if (pendingLength) {
-        appendPending(buf, consumed);
-        raw = takePending();
-      } else {
-        raw = buf.subarray(0, consumed);
-      }
-      queuedLength -= consumed;
-      if (consumed < buf.length) {
-        queue[0] = buf.subarray(consumed);
-        shiftSearchCache(consumed);
-      } else {
-        queue.shift();
-        nextLF = nextCR = null;
-      }
-      yield { raw, payload: sseDataFromBlock(raw.toString("utf8")) };
-    }
-    if (final) {
-      boundaryCR = lineStart = afterCR = false;
-    }
-    if (final && pendingLength) {
-      const raw = takePending();
-      yield { raw, payload: sseDataFromBlock(raw.toString("utf8")) };
-    }
-  }
-
-  return {
-    feed(chunk) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
-      if (buf.length) {
-        queue.push(buf);
-        queuedLength += buf.length;
-      }
-      return drain();
-    },
-    finish: () => drain(true),
-    get bufferedLength() { return pendingLength + queuedLength; }
-  };
-}
+import { createRawSseParser, createSseDataParser } from "./sse.js";
+export { createRawSseParser } from "./sse.js";
 
 function replaceSseEventPayload(event, payload) {
   const rawText = event.raw.toString("utf8");
@@ -190,14 +22,13 @@ function replaceSseEventPayload(event, payload) {
 }
 
 // Reuses the object parsed for accounting; it may be mutated because nothing reads `.model` afterwards.
-function restorePublicModelInSseEvent(event, modelId, payload) {
-  if (!modelId || !payload || typeof payload !== "object") return event.raw;
-
-  let changed = false;
-  for (const value of [payload, payload.response, payload.message]) {
-    if (value && typeof value === "object" && typeof value.model === "string" && value.model !== modelId) {
-      value.model = modelId;
-      changed = true;
+function serializeNativeSseEvent(event, modelId, payload, changed) {
+  if (modelId && payload) {
+    for (const value of [payload, payload.response, payload.message]) {
+      if (value && typeof value === "object" && typeof value.model === "string" && value.model !== modelId) {
+        value.model = modelId;
+        changed = true;
+      }
     }
   }
   return changed ? replaceSseEventPayload(event, payload) : event.raw;
@@ -240,7 +71,7 @@ function createClientDisconnectedError() {
   return markErrorWithCode(new Error("client disconnected"), "CLIENT_DISCONNECTED");
 }
 
-async function writeWithBackpressure(replyRaw, data, signal) {
+function writeWithBackpressure(replyRaw, data, signal) {
   if (signal?.aborted) throw signal.reason;
   if (replyRaw.destroyed || replyRaw.writableEnded) {
     throw createClientDisconnectedError();
@@ -248,7 +79,7 @@ async function writeWithBackpressure(replyRaw, data, signal) {
   if (replyRaw.write(data) !== false || typeof replyRaw.once !== "function") {
     return;
   }
-  await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const cleanup = () => {
       replyRaw.removeListener?.("drain", onDrain);
       replyRaw.removeListener?.("close", onClose);
@@ -568,37 +399,20 @@ export async function streamPassthrough({
   let clientDisconnected = false;
   const cancellation = createStreamCancellation(reply.raw, reader, () => { clientDisconnected = true; });
 
-  const forwardEvent = async (event, parsedPayload) => {
-    let forwarded = event;
-    const responsesPayload = backendRouteKey === "responses" ? parsedPayload : null;
-    if (responsesPayload) {
-      if (responsesPayload && typeof responsesPayload === "object" && !Array.isArray(responsesPayload)) {
-        const hasNestedError = responsesPayload.error && typeof responsesPayload.error === "object"
-          && !Array.isArray(responsesPayload.error);
-        const isError = responsesPayload.type === "error" || responsesPayload.type === "response.failed"
-          || (responsesPayload.type == null && hasNestedError);
-        let changed = false;
-        if (isError && responsesPayload.type == null) {
-          responsesPayload.type = "error";
-          changed = true;
-        }
-        if (isError && !isResponsesSequenceNumber(responsesPayload.sequence_number)) {
-          responsesPayload.sequence_number = nextResponsesSequence;
-          changed = true;
-        }
-        if (changed) {
-          forwarded = { ...event, raw: replaceSseEventPayload(event, responsesPayload), payload: JSON.stringify(responsesPayload) };
-        }
+  const forwardEvent = (event, payload) => {
+    let changed = false;
+    if (backendRouteKey === "responses" && payload) {
+      const hasNestedError = payload.error && typeof payload.error === "object" && !Array.isArray(payload.error);
+      if (payload.type == null && hasNestedError) {
+        payload.type = "error";
+        changed = true;
+      }
+      if ((payload.type === "error" || payload.type === "response.failed") && !isResponsesSequenceNumber(payload.sequence_number)) {
+        payload.sequence_number = nextResponsesSequence;
+        changed = true;
       }
     }
-    await writeWithBackpressure(reply.raw, restorePublicModelInSseEvent(forwarded, modelId, parsedPayload), cancellation.signal);
-    if (responsesPayload && typeof responsesPayload === "object" && !Array.isArray(responsesPayload)
-      && typeof responsesPayload.type === "string") {
-      nextResponsesSequence = isResponsesSequenceNumber(responsesPayload.sequence_number)
-        ? Math.max(nextResponsesSequence, responsesPayload.sequence_number + 1)
-        : nextResponsesSequence + 1;
-      onResponsesSequence?.(nextResponsesSequence);
-    }
+    return writeWithBackpressure(reply.raw, serializeNativeSseEvent(event, modelId, payload, changed), cancellation.signal);
   };
 
   const processPayload = (payload) => {
@@ -658,35 +472,31 @@ export async function streamPassthrough({
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
       if (clientDisconnected) break;
-      if (!firstChunkSeen) {
+      if (!done && !firstChunkSeen) {
         firstChunkSeen = true;
         watchdog.firstChunk();
         onFirstChunk();
       }
-      watchdog.resetIdle();
-      for (const event of sseParser.feed(value)) {
-        if (reachedTerminal()) break;
-        const parsedPayload = processPayload(event.payload);
+      if (!done) watchdog.resetIdle();
+      for (const event of done ? sseParser.finish() : sseParser.feed(value)) {
+        const payload = processPayload(event.payload);
         if (!providerError || forwardProviderErrors) {
-          await forwardEvent(event, parsedPayload);
+          const drain = forwardEvent(event, payload);
+          if (drain) await drain;
+          if (backendRouteKey === "responses" && typeof payload?.type === "string") {
+            nextResponsesSequence = isResponsesSequenceNumber(payload.sequence_number)
+              ? Math.max(nextResponsesSequence, payload.sequence_number + 1)
+              : nextResponsesSequence + 1;
+            onResponsesSequence?.(nextResponsesSequence);
+          }
         }
         if (reachedTerminal()) break;
       }
+      if (done) break;
       if (reachedTerminal()) {
         await cancellation.closeReader(providerError ? "provider-error" : "terminal-event");
         break;
-      }
-    }
-    if (!reachedTerminal()) {
-      for (const event of sseParser.finish()) {
-        if (reachedTerminal()) break;
-        const parsedPayload = processPayload(event.payload);
-        if (!providerError || forwardProviderErrors) {
-          await forwardEvent(event, parsedPayload);
-        }
-        if (reachedTerminal()) break;
       }
     }
   } catch (error) {

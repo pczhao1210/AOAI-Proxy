@@ -100,6 +100,21 @@ test("media policy counts inline bytes independently of base64 whitespace", asyn
   assert.deepEqual(body, before);
 });
 
+test("image preflight still counts source references omitted by a best-effort conversion", async () => {
+  await withTestContext(async ctx => {
+    const result = await ctx.publicRequest("/v1/responses", { method: "POST", json: {
+      model: "claude-native", input: [{ role: "user", content: [
+        { type: "input_image", file_id: "first" }, { type: "input_image", file_id: "second" }
+      ] }]
+    } });
+    assert.equal(result.status, 400, result.text);
+    assert.equal(result.json.error.code, "IMAGE_COUNT_LIMIT_EXCEEDED");
+    assert.equal(ctx.upstreamRequests.length, 0);
+  }, { configureConfig(config) {
+    config.media = { inlineImages: { maxImages: 1 }, inputCompression: { enabled: true, mode: "adaptive" } };
+  } });
+});
+
 test("media preflight rejects requests before upstream and preserves allowed Messages images", async (context) => {
   await withTestContext(async (ctx) => {
     const config = await ctx.readConfigFile();

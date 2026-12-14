@@ -4,6 +4,42 @@ import { createImageWorkQueue } from "./image-work-queue.js";
 const imageWorkQueue = createImageWorkQueue();
 const preservedPngChunks = new Set(["acTL", "fcTL", "fdAT", "iCCP", "gAMA", "cHRM", "cICP", "mDCv", "cLLi"]);
 
+export async function optimizeValidatedImages(inputs, settings, context = {}) {
+  const cache = new Map();
+  const deadline = performance.now() + (settings.timeoutMs ?? 5000);
+  for (const input of inputs) {
+    if (context.signal?.aborted) {
+      throw Object.assign(new Error("client disconnected"), { code: "CLIENT_DISCONNECTED", status: 499 });
+    }
+    if (input.opaque) continue;
+    const { mime, encoded, inputBytes } = input;
+    if (mime !== "image/jpeg" && !(settings.mode === "webp" && mime === "image/png")) {
+      context.onImage?.({ reason: mime ? "preserve_format" : "remote_passthrough" });
+      continue;
+    }
+    const remainingMs = deadline - performance.now();
+    if (inputBytes < (settings.minBytes ?? 256 * 1024) || remainingMs <= 0) {
+      context.onImage?.({ reason: remainingMs <= 0 ? "timeout" : "below_threshold", inputBytes, outputBytes: inputBytes });
+      continue;
+    }
+    if (!cache.has(encoded)) {
+      if (!/^[A-Za-z0-9+/]*={0,2}$/.test(encoded) || encoded.length % 4 === 1) {
+        context.onImage?.({ reason: "invalid_encoding", inputBytes, outputBytes: inputBytes });
+        continue;
+      }
+      const { buffer, ...metadata } = await optimizeInlineImage(Buffer.from(encoded, "base64"), settings, {
+        signal: context.signal, remainingMs
+      });
+      cache.set(encoded, metadata.reason === "optimized" ? { data: buffer.toString("base64"), mime: metadata.mime } : null);
+      context.onImage?.(metadata);
+    }
+    const output = cache.get(encoded);
+    if (!output) continue;
+    input.owner[input.key] = input.base64 ? output.data : `data:${output.mime};base64,${output.data}`;
+    if (input.base64) input.owner.media_type = output.mime;
+  }
+}
+
 function canEncodeLosslessPng(buffer, metadata) {
   if (metadata.space !== "srgb" || metadata.depth !== "uchar" || metadata.bitsPerSample !== 8 || metadata.hasProfile) return false;
   // Sharp exposes APNG as a single PNG frame and does not expose every colour chunk.

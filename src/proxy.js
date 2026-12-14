@@ -24,6 +24,13 @@ import {
   maybeCompressImages
 } from "./proxy/body.js";
 import { prepareImageGenerationRequest } from "./proxy/image-adapter.js";
+import { optimizeValidatedImages } from "./proxy/image-optimizer.js";
+import {
+  buildContentSnapshotFields,
+  createStreamContentCollector,
+  estimateLocalTokensFromBytes,
+  estimateSemanticTextBytes
+} from "./proxy/content-observation.js";
 import { proxyMediaRequest } from "./proxy/media.js";
 import { buildUpstreamHeaders } from "./proxy/upstream-headers.js";
 import { applyAnthropicBodyCompatibility } from "./proxy/anthropic-policy.js";
@@ -244,97 +251,6 @@ function sendNativeErrorResponse(reply, { status, payload, contentType, retryAft
     reply.header("retry-after", retryAfter);
   }
   reply.code(status).send(payload);
-}
-
-function buildContentSnapshotFields(prefix, snapshot) {
-  return {
-    [`${prefix}Preview`]: snapshot.preview,
-    [`${prefix}BodyJson`]: snapshot.bodyJson,
-    [`${prefix}Bytes`]: snapshot.bytes,
-    [`${prefix}Sha256`]: snapshot.sha256,
-    [`${prefix}Truncated`]: snapshot.truncated,
-    [`${prefix}MessageCount`]: snapshot.messageCount,
-    [`${prefix}ToolCount`]: snapshot.toolCount,
-    [`${prefix}ItemCount`]: snapshot.itemCount
-  };
-}
-
-function estimateLocalTokensFromBytes(value) {
-  const bytes = Number(value);
-  return Number.isFinite(bytes) && bytes > 0 ? Math.max(1, Math.ceil(bytes / 4)) : 0;
-}
-
-function estimateSemanticTextBytes(value) {
-  const visited = new WeakSet();
-  let totalBytes = 0;
-
-  const visit = (current, key = "", parentType = "") => {
-    if (typeof current === "string") {
-      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
-      const mediaValue = /(?:image|audio|file|blob|bytes|base64|b64)/.test(normalizedKey)
-        || /(?:image|audio|file|screenshot)/.test(parentType);
-      const encodedValue = /^data:[^,]*;base64,/i.test(current)
-        || (
-          current.length >= 256
-          && current.length % 4 === 0
-          && !/\s/.test(current)
-          && /^[A-Za-z0-9+/_-]+={0,2}$/.test(current)
-        );
-      if (!mediaValue && !encodedValue) totalBytes += Buffer.byteLength(current, "utf8");
-      return;
-    }
-    if (!current || typeof current !== "object" || visited.has(current)) return;
-    visited.add(current);
-    const currentType = typeof current.type === "string" ? current.type.toLowerCase() : parentType;
-    for (const [childKey, childValue] of Object.entries(current)) {
-      visit(childValue, childKey, currentType);
-    }
-  };
-
-  visit(value);
-  return totalBytes;
-}
-
-function createStreamContentCollector(maxPayloadBytes) {
-  const configuredLimit = Number(maxPayloadBytes);
-  const limit = Number.isInteger(configuredLimit) && configuredLimit > 0
-    ? Math.min(configuredLimit, 10 * 1024 * 1024)
-    : 102400;
-  let captured = "";
-  let capturedBytes = 0;
-  let observedBytes = 0;
-  let truncated = false;
-  let lastKind = "";
-
-  return {
-    append(value, kind = "text") {
-      if (typeof value !== "string" || !value) return;
-      const separator = kind === "tool" && lastKind !== "tool" ? "\n[tool]\n" : "";
-      const semanticChunk = `${separator}${value}`;
-      const chunkBytes = Buffer.from(semanticChunk, "utf8");
-      observedBytes += chunkBytes.length;
-      lastKind = kind;
-      const remaining = limit - capturedBytes;
-      if (remaining <= 0) {
-        truncated = true;
-        return;
-      }
-      const retained = chunkBytes.length <= remaining ? chunkBytes : chunkBytes.subarray(0, remaining);
-      captured += retained.toString("utf8").replace(/\ufffd$/, "");
-      capturedBytes += retained.length;
-      if (retained.length < chunkBytes.length) truncated = true;
-    },
-    finish() {
-      return {
-        payload: {
-          output: [{ type: "stream_text", text: captured }]
-        },
-        observedBytes,
-        capturedBytes,
-        truncated
-      };
-    }
-  };
 }
 
 export async function proxyRequest({
@@ -972,10 +888,14 @@ export async function proxyRequest({
 
   const budgetedImageOptimization = config?.media?.inputCompression?.enabled === true
     && ["adaptive", "webp"].includes(config.media.inputCompression.mode);
+  let imageInputs;
   if (nextBody && typeof nextBody === "object") {
     try {
-      validateImageInputs(body, config, protocolRouteKey);
-      if (budgetedImageOptimization) validateImageInputs(nextBody, config, backendRouteKey);
+      // A shim or field policy can remove references still subject to the client's image budget.
+      if (protocolRouteKey !== backendRouteKey || body.messages !== nextBody.messages || body.input !== nextBody.input) {
+        validateImageInputs(body, config, protocolRouteKey);
+      }
+      if (budgetedImageOptimization) imageInputs = validateImageInputs(nextBody, config, backendRouteKey);
       else nextBody = await maybeCompressImages(nextBody, config, backendRouteKey);
     } catch (error) {
       log.error({
@@ -1008,9 +928,9 @@ export async function proxyRequest({
     mode: resolveLogContentMode(config),
     maxPayloadBytes: config?.observability?.logs?.maxPayloadLogBytes
   };
-  let requestContentSnapshot = budgetedImageOptimization ? null : buildContentLogSnapshot(nextBody, { ...contentLogOptions, kind: "requestBody" });
-  let requestLogFields = budgetedImageOptimization ? {} : buildContentSnapshotFields("request", requestContentSnapshot);
-  const streamContentCollector = createStreamContentCollector(contentLogOptions.maxPayloadBytes);
+  let requestContentSnapshot;
+  let requestLogFields;
+  const streamContentCollector = isStream ? createStreamContentCollector(contentLogOptions.maxPayloadBytes) : null;
 
   markTiming(timing, "requestPreparedAt");
   markTiming(timing, "governanceStartAt");
@@ -1248,9 +1168,9 @@ export async function proxyRequest({
   };
 
   try {
-    if (budgetedImageOptimization) {
+    if (imageInputs?.length) {
       try {
-        nextBody = await maybeCompressImages(nextBody, config, backendRouteKey, {
+        await optimizeValidatedImages(imageInputs, config.media.inputCompression, {
           signal: upstreamAbortController.signal,
           onImage: (metadata) => emitInfoLog({
             ...requestContext,
@@ -1270,10 +1190,9 @@ export async function proxyRequest({
         }
         throw error;
       }
-      requestContentSnapshot = buildContentLogSnapshot(nextBody, { ...contentLogOptions, kind: "requestBody" });
-      requestLogFields = buildContentSnapshotFields("request", requestContentSnapshot);
-      markTiming(timing, "requestPreparedAt");
     }
+    requestContentSnapshot = buildContentLogSnapshot(nextBody, { ...contentLogOptions, kind: "requestBody" });
+    requestLogFields = buildContentSnapshotFields("request", requestContentSnapshot);
     const occurredAt = new Date().toISOString();
     recordRequest(model.id, { ...accounting, occurredAt, keyId: consumer?.keyId });
     recordRuntimeRequest(config, {

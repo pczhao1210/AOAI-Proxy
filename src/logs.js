@@ -948,12 +948,9 @@ function sanitizeValue(value, key = "", depth = 0, settings = resolveLogSettings
 }
 
 function truncateUtf8(value, maxBytes) {
-  const bytes = Buffer.from(value, "utf8");
-  if (bytes.length <= maxBytes) return { value, truncated: false };
-  return {
-    value: bytes.subarray(0, maxBytes).toString("utf8").replace(/\ufffd$/, ""),
-    truncated: true
-  };
+  const buffer = Buffer.allocUnsafe(maxBytes);
+  const written = buffer.write(value);
+  return buffer.toString("utf8", 0, written);
 }
 
 function countContentItems(value) {
@@ -1005,16 +1002,16 @@ export function buildContentLogSnapshot(value, options = {}) {
   });
   const serialized = JSON.stringify(sanitized ?? null);
   const serializedBytes = Buffer.byteLength(serialized, "utf8");
-  const full = truncateUtf8(serialized, maxPayloadBytes);
+  const fullTruncated = serializedBytes > maxPayloadBytes;
   const previewTruncated = serialized.length > previewChars;
   const counts = countContentItems(value);
 
   return {
     preview: previewChars > 0 ? serialized.slice(0, previewChars) : "",
-    bodyJson: mode === "full" ? full.value : "",
+    bodyJson: mode === "full" ? (fullTruncated ? truncateUtf8(serialized, maxPayloadBytes) : serialized) : "",
     bytes: serializedBytes,
     sha256: crypto.createHash("sha256").update(serialized).digest("hex"),
-    truncated: mode === "full" ? full.truncated : previewTruncated,
+    truncated: mode === "full" ? fullTruncated : previewTruncated,
     ...counts
   };
 }

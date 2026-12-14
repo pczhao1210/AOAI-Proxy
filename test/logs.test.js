@@ -442,6 +442,31 @@ test("cache-write logging preserves observed zero and unknown costs, and usage p
   assert.equal("cache_write" in hidden.fields.nested.audit, false);
 });
 
+test("bounded stream logs keep literal replacement characters and count bytes past the UTF-8 cutoff", async t => {
+  const parts = ["answer \ufffd", "a".repeat(1012), "中文", "tail".repeat(500)];
+  const ctx = await createTestContext({
+    configureConfig(config) { config.observability.logs.maxPayloadLogBytes = 1024; },
+    upstreamHandler({ res }) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const content of parts) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+      res.end("data: [DONE]\n\n");
+      return true;
+    }
+  });
+  t.after(() => ctx.cleanup());
+  const result = await ctx.publicRequest("/v1/chat/completions", {
+    method: "POST", json: { model: "gpt-5-mini", stream: true, messages: [{ role: "user", content: "test" }] }
+  });
+  assert.equal(result.status, 200);
+  const log = (await ctx.adminRequest("/admin/api/logs?event=proxy.stream_completed")).json.items[0];
+  assert.equal(log.responseBytes, Buffer.byteLength(parts.join("")));
+  assert.equal(log.responseTruncated, true);
+  assert.match(log.responsePreview, /answer \ufffd/);
+  const expected = buildContentLogSnapshot({ output: [{ type: "stream_text", text: parts[0] + parts[1] }] },
+    { kind: "responseBody", maxPayloadBytes: 1024 });
+  assert.equal(log.responseSha256, expected.sha256);
+});
+
 test("content snapshots provide bounded partial previews with permanent redaction", () => {
   configureLogs();
   const snapshot = buildContentLogSnapshot({
