@@ -14,6 +14,7 @@ import { getConfiguredModelBindingIssues } from "../src/model-validation.js";
 import { compileDefinitionPricing } from "../src/pricing-policy.js";
 import { responsesToMessagesRequest } from "../src/proxy/shim.js";
 import { buildModelFromPricingTemplate, upsertPricingCatalogEntry } from "../admin-ui/src/utils.js";
+import { withTestContext } from "./lib/harness.js";
 import {
   findPricingDefinitionForModel,
   listPricingDefinitions,
@@ -30,6 +31,52 @@ function definition(id, aliases = []) {
     capabilities: ["reasoning"]
   };
 }
+
+test("explicit reload reads changed cards and rejects a bad generation without replacing prices or indexes", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "aoai-reload-cards-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "test.json");
+  const card = { ...definition("sample"), interfaces: ["chat/completions"], pricing: { inputPer1mTokens: 1, outputPer1mTokens: 1 } };
+  await fs.writeFile(file, JSON.stringify(card));
+  await withTestContext(async ctx => {
+    const reload = () => ctx.adminRequest("/admin/api/reload", { method: "POST", headers: { "x-aoai-admin-csrf": "1" } });
+    const generation = async () => (await ctx.adminRequest("/admin/api/runtime")).json.runtime.modelCatalog;
+    const assertPrice = async (rate, total) => {
+      const library = await ctx.adminRequest("/admin/api/pricing-library");
+      assert.equal(library.json.items[0].pricing.inputPer1mTokens, rate);
+      await ctx.primeTraffic();
+      const stats = await ctx.adminRequest("/admin/api/stats");
+      assert.equal(stats.json.totals.estimatedCostAmount, total);
+    };
+    const initial = await generation();
+    await assertPrice(1, 1);
+    card.pricing.inputPer1mTokens = 5;
+    await fs.writeFile(file, JSON.stringify(card));
+    const result = await reload();
+    assert.equal(result.status, 200, result.text);
+    assert.ok(result.json.apply.proxy.ok);
+    const current = await generation();
+    assert.notEqual(current.sourceDigest, initial.sourceDigest);
+    await assertPrice(5, 6);
+    for (const invalid of ["{", JSON.stringify({ ...card, id: "different-model", pricing: { inputPer1mTokens: 99 } })]) {
+      await fs.writeFile(file, invalid);
+      assert.equal((await reload()).status, 400);
+      assert.deepEqual(await generation(), current);
+    }
+    await assertPrice(5, 11);
+  }, {
+    proxyEnv: { PRICING_DIR: dir },
+    configureConfig(config) {
+      config.models = [{ ...config.models[0], pricingRef: "sample" }];
+    },
+    upstreamHandler({ body, res }) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ model: body.model, choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 1000000, completion_tokens: 0 } }));
+      return true;
+    }
+  });
+});
 
 test("remote sync rejects invalid shim defaults and token parameters and retains the active directory and Catalog", async () => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "aoai-shim-default-sync-"));

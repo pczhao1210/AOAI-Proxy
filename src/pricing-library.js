@@ -28,12 +28,7 @@ const DEFAULT_UPSTREAM_ROUTES = {
   "azure-speech-transcribe": "/speechtotext/transcriptions:transcribe?api-version=2025-10-15"
 };
 
-let pricingDefinitionsCache = null;
-let pricingLookupCache = null;
-let pricingCacheDir = "";
-let archivedPricingDefinitionsCache = null;
-let archivedPricingLookupCache = null;
-let archivedPricingCacheDir = "";
+let activeLibrary = null;
 let missingPricingDirLogged = false;
 let pricingSyncQueue = Promise.resolve();
 
@@ -470,105 +465,51 @@ function enrichWithBundledCatalogMetadata(definitions, activeSource) {
   });
 }
 
-function resetPricingCaches() {
-  pricingDefinitionsCache = null;
-  pricingLookupCache = null;
-  pricingCacheDir = "";
-  archivedPricingDefinitionsCache = null;
-  archivedPricingLookupCache = null;
-  archivedPricingCacheDir = "";
-}
-
-function loadPricingDefinitions() {
-  const activeLocation = resolveActivePricingLocation();
-  if (pricingDefinitionsCache !== null && pricingCacheDir === activeLocation.dir) {
-    return pricingDefinitionsCache;
-  }
-
-  if (!fs.existsSync(activeLocation.dir)) {
-    if (!missingPricingDirLogged) {
-      missingPricingDirLogged = true;
-      emitPricingEvent("warn", "pricing.directory_missing", {
-        pricingDir: activeLocation.dir,
-        activeSource: activeLocation.source
-      });
-    }
-    pricingDefinitionsCache = [];
-    pricingLookupCache = null;
-    pricingCacheDir = activeLocation.dir;
-    return pricingDefinitionsCache;
-  }
-
-  const entries = enrichWithBundledCatalogMetadata(
-    readPricingDefinitionsFromDir(activeLocation.dir),
-    activeLocation.source
-  )
-    .sort((left, right) => left.displayName.localeCompare(right.displayName));
-
-  pricingDefinitionsCache = entries;
-  pricingLookupCache = null;
-  pricingCacheDir = activeLocation.dir;
-  return pricingDefinitionsCache;
-}
-
-function getPricingLookup() {
-  const definitions = loadPricingDefinitions();
-  if (pricingLookupCache) return pricingLookupCache;
-
-  pricingLookupCache = new Map();
+function buildPricingLookup(definitions) {
+  const lookup = new Map();
   for (const definition of definitions) {
-    rememberLookup(pricingLookupCache, definition.id, definition);
-    for (const alias of definition.aliases || []) {
-      rememberLookup(pricingLookupCache, alias, definition);
+    for (const key of [definition.id, ...definition.aliases, definition.displayName,
+      definition.proxyTemplate?.id, definition.proxyTemplate?.targetModel, definition.proxyTemplate?.pricingRef]) {
+      rememberLookup(lookup, key, definition);
     }
-    rememberLookup(pricingLookupCache, definition.displayName, definition);
-    rememberLookup(pricingLookupCache, definition.proxyTemplate?.id, definition);
-    rememberLookup(pricingLookupCache, definition.proxyTemplate?.targetModel, definition);
-    rememberLookup(pricingLookupCache, definition.proxyTemplate?.pricingRef, definition);
   }
-
-  return pricingLookupCache;
+  return lookup;
 }
 
-function loadArchivedPricingDefinitions() {
-  const activeLocation = resolveActivePricingLocation();
-  const archiveDir = resolveArchivedPricingDir(activeLocation);
-  if (archivedPricingDefinitionsCache !== null && archivedPricingCacheDir === archiveDir) {
-    return archivedPricingDefinitionsCache;
-  }
-
-  archivedPricingDefinitionsCache = readPricingDefinitionsFromDir(archiveDir)
-    .sort((left, right) => left.displayName.localeCompare(right.displayName));
-  archivedPricingLookupCache = null;
-  archivedPricingCacheDir = archiveDir;
-  return archivedPricingDefinitionsCache;
+function libraryRoot() {
+  return String(process.env.PRICING_DIR || "").trim() || getPersistedPricingDir();
 }
 
-function getArchivedPricingLookup() {
-  const definitions = loadArchivedPricingDefinitions();
-  if (archivedPricingLookupCache) return archivedPricingLookupCache;
-
-  archivedPricingLookupCache = new Map();
-  for (const definition of definitions) {
-    rememberLookup(archivedPricingLookupCache, definition.id, definition);
-    for (const alias of definition.aliases || []) {
-      rememberLookup(archivedPricingLookupCache, alias, definition);
-    }
-    rememberLookup(archivedPricingLookupCache, definition.displayName, definition);
-    rememberLookup(archivedPricingLookupCache, definition.proxyTemplate?.id, definition);
-    rememberLookup(archivedPricingLookupCache, definition.proxyTemplate?.targetModel, definition);
-    rememberLookup(archivedPricingLookupCache, definition.proxyTemplate?.pricingRef, definition);
+export function preparePricingLibrary(compiledDefinitions) {
+  const location = resolveActivePricingLocation();
+  if (!fs.existsSync(location.dir) && !missingPricingDirLogged) {
+    missingPricingDirLogged = true;
+    emitPricingEvent("warn", "pricing.directory_missing", { pricingDir: location.dir, activeSource: location.source });
   }
-
-  return archivedPricingLookupCache;
+  const byName = (left, right) => left.displayName.localeCompare(right.displayName);
+  const definitions = compiledDefinitions ?? enrichWithBundledCatalogMetadata(
+    readPricingDefinitionsFromDir(location.dir), location.source
+  ).sort(byName);
+  const archived = readPricingDefinitionsFromDir(resolveArchivedPricingDir(location)).sort(byName);
+  return { root: libraryRoot(), location, definitions, archived,
+    lookup: buildPricingLookup(definitions), archivedLookup: buildPricingLookup(archived) };
 }
 
-function buildRouterAggregateCapabilities(model, models) {
+export function installPricingLibrary(library) {
+  activeLibrary = library;
+}
+
+function getPricingLibrary() {
+  if (activeLibrary?.root !== libraryRoot()) installPricingLibrary(preparePricingLibrary());
+  return activeLibrary;
+}
+
+function buildRouterAggregateCapabilities(model, models, library) {
   const union = new Set();
   for (const peer of Array.isArray(models) ? models : []) {
     if (!peer || peer === model) continue;
     if (model?.upstream && peer.upstream !== model.upstream) continue;
-    const definition = findPricingDefinitionForModel(peer);
+    const definition = findPricingDefinitionForModel(peer, library);
     const capabilities = definition?.capabilities?.length
       ? definition.capabilities
       : normalizeStringArray(peer.capabilities);
@@ -582,21 +523,19 @@ function buildRouterAggregateCapabilities(model, models) {
 }
 
 export function listPricingDefinitions() {
-  return loadPricingDefinitions().map((definition) => cloneJson(definition));
+  return cloneJson(getPricingLibrary().definitions);
 }
 
 export function listArchivedPricingDefinitions() {
-  return loadArchivedPricingDefinitions().map((definition) => cloneJson(definition));
+  return cloneJson(getPricingLibrary().archived);
 }
 
 export function getPricingLibraryStatus() {
-  const activeLocation = resolveActivePricingLocation();
+  const { location: activeLocation, definitions } = getPricingLibrary();
   const syncSettings = getPricingSyncSettings();
   const syncMetadata = readSyncMetadata(
     activeLocation.source === "custom" ? activeLocation.dir : getPersistedPricingDir()
   );
-  const definitions = loadPricingDefinitions();
-
   return {
     activeSource: activeLocation.source,
     activeDir: activeLocation.dir,
@@ -734,10 +673,9 @@ async function performPricingDefinitionsSync(overrides, transaction) {
     await fsp.writeFile(path.join(stagingDir, PRICING_SYNC_METADATA_FILE), `${JSON.stringify(metadata, null, 2)}\n`, "utf8");
 
     const activateCandidate = () => replacePricingDirectory(targetDir, stagingDir, () => {
-      pricingDefinitionsCache = compiledDefinitions;
-      pricingLookupCache = null;
-      pricingCacheDir = targetDir;
-      transaction.commit?.(preparedTransaction);
+      const library = preparePricingLibrary(compiledDefinitions);
+      transaction.commit?.(preparedTransaction, library.archived);
+      installPricingLibrary(library);
     });
     if (typeof transaction.runExclusive === "function") {
       await transaction.runExclusive(activateCandidate);
@@ -761,7 +699,6 @@ async function performPricingDefinitionsSync(overrides, transaction) {
     };
   } catch (error) {
     await fsp.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
-    resetPricingCaches();
     throw error;
   }
 }
@@ -772,12 +709,7 @@ export function syncPricingDefinitionsFromGitHub(overrides = {}, transaction = {
   return syncResult;
 }
 
-function getPricingDefinition(definitionId) {
-  if (!definitionId) return null;
-  return getPricingLookup().get(String(definitionId).trim().toLowerCase()) || null;
-}
-
-export function findPricingDefinitionForModel(model) {
+export function findPricingDefinitionForModel(model, library = getPricingLibrary()) {
   const candidates = [
     model?.canonicalModelId,
     model?.pricingRef,
@@ -786,9 +718,8 @@ export function findPricingDefinitionForModel(model) {
     model?.displayName
   ];
   for (const candidate of candidates) {
-    const definition = getPricingDefinition(candidate)
-      || getArchivedPricingLookup().get(String(candidate || "").trim().toLowerCase())
-      || null;
+    const key = String(candidate || "").trim().toLowerCase();
+    const definition = library.lookup.get(key) || library.archivedLookup.get(key);
     if (definition) return definition;
   }
   return null;
@@ -799,9 +730,9 @@ export function hasLegacyRouteCapabilities(capabilities) {
   return normalized.length > 0 && normalized.every((capability) => LEGACY_ROUTE_CAPABILITIES.has(capability));
 }
 
-export function resolveNativeModelCapabilities(model, models = []) {
+export function resolveNativeModelCapabilities(model, models = [], library) {
   const currentCapabilities = normalizeStringArray(model?.capabilities);
-  const definition = findPricingDefinitionForModel(model);
+  const definition = findPricingDefinitionForModel(model, library);
 
   if (definition?.capabilities?.length && (currentCapabilities.length === 0 || hasLegacyRouteCapabilities(currentCapabilities))) {
     return [...definition.capabilities];
@@ -813,7 +744,7 @@ export function resolveNativeModelCapabilities(model, models = []) {
 
   const routerLike = `${model?.id || ""} ${model?.targetModel || ""}`.toLowerCase().includes("router");
   if (routerLike) {
-    const aggregateCapabilities = buildRouterAggregateCapabilities(model, models);
+    const aggregateCapabilities = buildRouterAggregateCapabilities(model, models, library);
     if (aggregateCapabilities.length) return aggregateCapabilities;
   }
 

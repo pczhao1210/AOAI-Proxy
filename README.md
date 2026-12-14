@@ -322,6 +322,8 @@ The admin Operations page can override owner, repo, path, and ref per sync reque
 
 When you trigger `Sync From GitHub` from `/admin`, the proxy downloads pricing JSON files into a staging directory, normalizes every definition, and compiles a candidate Model Catalog before changing active state. It then swaps the persistent directory, in-memory pricing indexes, and immutable runtime snapshot as one generation. A failed parse or compile leaves the previous directory and snapshot active. In Azure Files-style deployments, successful updates survive container replacement without rebuilding the image.
 
+After manual edits to the active card directory, save or reload configuration to re-read the cards. The proxy activates the candidate lookup indexes and Catalog together; validation failures leave the previous generation serving requests. In-flight requests keep their original pricing, and explicit configuration prices still take precedence.
+
 Text billing supports [whole-request context tiers](pricing/README.md#whole-request-text-pricing).
 JSON and SSE accounting use upstream usage (including cached input), not output
 text deltas. Numeric tier boundaries must be verified; labels such as `short` and
@@ -385,7 +387,7 @@ The admin page retains the latest **12 redacted configuration versions**, includ
 
 Use **Configuration history** to select a version, inspect changed paths, and restore it as a new revision. Rollback requires `If-Match`, preserves current credentials (matched by key ID/upstream name, never array position) and current persistence settings, and rejects missing credentials or expired versions. It still runs normal configuration/Catalog validation; restart-only changes cannot be activated by rollback.
 
-Save, reload, rollback, and application retry are serialized per instance. Their responses distinguish persistence from `apply.proxy` and `apply.caddy`; a saved configuration can have a failed application stage. The UI reports failures, pending database sync, and failed cache/history copies. Retry only the failed stage without saving again or discarding a draft. Caddy reload commands have a 10-second timeout. Application outcomes describe this instance, not cluster-wide deployment acceptance.
+Save, reload, rollback, and application retry are serialized per instance. Their responses distinguish persistence from `apply.proxy` and `apply.caddy`; a saved configuration can have a failed application stage. The UI reports failures, pending database sync, and failed cache/history copies. Changes made while a save is in flight remain a draft against the newly saved revision. Retry only the failed stage without saving again or discarding a draft. Caddy reload commands have a 10-second timeout. Application outcomes describe this instance, not cluster-wide deployment acceptance.
 
 Admin endpoints (under the configured admin path):
 

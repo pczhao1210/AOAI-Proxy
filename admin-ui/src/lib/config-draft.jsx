@@ -57,7 +57,7 @@ export function useConfigActions({
     const saved = result.config;
     const requestId = loadRequestRef.current + 1;
     loadRequestRef.current = requestId;
-    applyLoadedConfig(saved);
+    applyLoadedConfig(saved, { preserveEdits: true });
     void loadSecondaryData(requestId, { notifyOnError: true });
     reportApplication(result.apply, successMessage);
   }
@@ -191,6 +191,7 @@ export function useConfigActions({
   }
 
   async function handleReload(mode = "load", { discardPendingDatabaseSync = false, expectedRevision } = {}) {
+    if (saving) return setError(t("hero.saving", "Saving..."));
     if (discardPendingDatabaseSync && !window.confirm(t("config.conflict.discardPending", "Reloading may discard locally saved configuration awaiting database synchronization, as well as your draft. Continue?"))) return;
     if (!confirmDiscardChanges()) return;
     await loadAll(mode, { discardPendingDatabaseSync, expectedRevision });

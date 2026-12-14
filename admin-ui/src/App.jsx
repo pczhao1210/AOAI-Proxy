@@ -1,4 +1,4 @@
-import { lazy, startTransition, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate } from "react-router";
 import AppShell from "./app/AppShell.jsx";
 import { resolvePage, settingsSections } from "./app/routes.js";
@@ -219,6 +219,10 @@ function AdminConsole() {
   const [templateRouteOverride, setTemplateRouteOverride] = useState("");
   const [templateImportPricing, setTemplateImportPricing] = useState(true);
   const loadRequestRef = useRef(0);
+  const currentDraft = useRef(null);
+  useLayoutEffect(() => {
+    currentDraft.current = { config, entityDrafts, mappingDrafts, pendingConfigJson, advancedJson, pricingCatalogText };
+  }, [config, entityDrafts, mappingDrafts, pendingConfigJson, advancedJson, pricingCatalogText]);
 
   const logsRequestRef = useRef(0);
   const harnessEligibilityRequestRef = useRef(0);
@@ -414,12 +418,21 @@ function AdminConsole() {
     }
   }
 
-  function applyLoadedConfig(configJson) {
+  function applyLoadedConfig(configJson, { preserveEdits = false } = {}) {
     const text = JSON.stringify(configJson, null, 2);
+    setLastLoadedText(text);
+    closeConfigConflict();
+    // The server acknowledged the submitted snapshot, not edits made while it was in flight.
+    const latest = currentDraft.current;
+    if (preserveEdits && (latest.config !== config || latest.entityDrafts !== entityDrafts
+      || latest.mappingDrafts !== mappingDrafts || latest.pricingCatalogText !== pricingCatalogText
+      || latest.pendingConfigJson !== pendingConfigJson || latest.advancedJson !== advancedJson)) {
+      if (latest.config === config && latest.pricingCatalogText === pricingCatalogText) setConfig(configJson);
+      return;
+    }
     setConfig(configJson);
     setAdvancedJson(text);
     setPendingConfigJson(false);
-    setLastLoadedText(text);
     setPricingCatalogText(JSON.stringify(configJson?.access?.pricingCatalog || {}, null, 2));
     setPricingCatalogError("");
     setJsonError("");
@@ -429,7 +442,6 @@ function AdminConsole() {
     copilotOperations.current.clear();
     setDatabaseTestResult(null);
     setLogAnalyticsInitializationResult(null);
-    closeConfigConflict();
   }
 
   async function loadSecondaryData(requestId, options = {}) {
@@ -1206,7 +1218,7 @@ function AdminConsole() {
               : t("config.flagCleanupCount", "{count} deprecated configuration entries", { count: runtime?.configuration?.deprecatedFlags?.length || 0 })}</span>
           </div>
           <div className="toolbar save-dock-actions">
-            {dirty || hasEntityDrafts ? <button type="button" className="ghost" onClick={handleDiscardChanges}>{t("changes.discard", "Discard")}</button> : null}
+            {dirty || hasEntityDrafts ? <button type="button" className="ghost" disabled={saving} onClick={handleDiscardChanges}>{t("changes.discard", "Discard")}</button> : null}
             <button type="button" onClick={handleSave} disabled={saving || !config}>
               {saving ? t("hero.saving", "Saving...") : t("changes.reviewSave", "Review & Save")}
             </button>

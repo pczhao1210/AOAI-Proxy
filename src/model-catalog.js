@@ -240,12 +240,12 @@ export function getDescriptorProtocolProfile(descriptor, protocol) {
     || getDefaultProtocolProfile(protocolKey);
 }
 
-export function compileModelCatalog(config, definitions = listPricingDefinitions()) {
+export function compileModelCatalog(config, definitions = listPricingDefinitions(), archived = listArchivedPricingDefinitions()) {
   const normalizedDefinitions = Array.isArray(definitions)
     ? definitions.map((definition) => freezeJson(cloneJson(definition)))
     : [];
   const indexes = indexDefinitions(normalizedDefinitions);
-  const archivedDefinitions = listArchivedPricingDefinitions().map((definition) => freezeJson(cloneJson(definition)));
+  const archivedDefinitions = archived.map((definition) => freezeJson(cloneJson(definition)));
   const archivedIndexes = indexDefinitions(archivedDefinitions);
   for (const up of config?.upstreams || []) {
     for (const row of up.modelMappings || []) {
@@ -334,9 +334,9 @@ export function createModelCatalogSyncTransaction(getConfig, getBindingIssues) {
   if (typeof getBindingIssues !== "function") {
     throw new Error("Model Catalog sync requires a binding validator");
   }
-  const compileCandidate = (definitions) => {
+  const compileCandidate = (definitions, archived) => {
     const config = getConfig();
-    const snapshot = compileModelCatalog(config, definitions);
+    const snapshot = compileModelCatalog(config, definitions, archived);
     const bindingIssues = getBindingIssues(config, snapshot);
     if (bindingIssues.length) {
       throw new Error(bindingIssues.slice(0, 3).map((issue) => issue.message).join("; "));
@@ -351,8 +351,8 @@ export function createModelCatalogSyncTransaction(getConfig, getBindingIssues) {
       compileCandidate(definitions);
       return definitions;
     },
-    commit(definitions) {
-      return installModelCatalogSnapshot(compileCandidate(definitions));
+    commit(definitions, archived) {
+      return installModelCatalogSnapshot(compileCandidate(definitions, archived));
     }
   };
 }

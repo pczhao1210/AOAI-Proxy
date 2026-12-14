@@ -10,7 +10,8 @@ import {
 import { getConfiguredModelBindingIssues } from "./model-validation.js";
 import { readConfigHistory, readPersistedConfigText, writePersistedConfigText, getPersistenceSummary, setPersistenceConfig } from "./persistence.js";
 import { restoreHistorySecrets } from "./admin-config.js";
-import { findPricingDefinitionForModel, listArchivedPricingDefinitions, listPricingDefinitions, resolveNativeModelCapabilities } from "./pricing-library.js";
+import { findPricingDefinitionForModel, installPricingLibrary, listArchivedPricingDefinitions, listPricingDefinitions,
+  preparePricingLibrary, resolveNativeModelCapabilities } from "./pricing-library.js";
 import { derivedBindingFields, resolveChannelModels, sameBinding } from "./channel-bindings.js";
 import { copilotRuntime } from "./copilot-runtime.js";
 import { isCopilotOrigin } from "./copilot-provider.js";
@@ -950,7 +951,7 @@ export function optimizeV2Config(rawConfig) {
   return { config: raw, upgraded: true };
 }
 
-function applySchemaCompatibility(rawConfig, merged) {
+function applySchemaCompatibility(rawConfig, merged, library) {
   const raw = asPlainObject(rawConfig);
   const rawServer = asPlainObject(raw.server);
   const rawAdmin = asPlainObject(raw.admin);
@@ -1157,7 +1158,7 @@ function applySchemaCompatibility(rawConfig, merged) {
 
   merged.models = merged.models.map((model) => ({
     ...model,
-    capabilities: resolveNativeModelCapabilities(model, merged.models)
+    capabilities: resolveNativeModelCapabilities(model, merged.models, library)
   }));
 
   merged.upstreams = Array.isArray(merged.upstreams)
@@ -1256,7 +1257,7 @@ function normalizeConfig(raw, options = {}) {
   merged.apiKeys = Array.isArray(merged.apiKeys) ? merged.apiKeys : [];
   merged.upstreams = Array.isArray(merged.upstreams) ? merged.upstreams : [];
   merged.models = Array.isArray(merged.models) ? merged.models : [];
-  applySchemaCompatibility(raw || {}, merged);
+  applySchemaCompatibility(raw || {}, merged, options.library);
   migrateConfigFlags(raw, merged);
   if (options.applyEnvironment !== false) {
     applyConfigEnvironmentOverrides(merged);
@@ -1266,16 +1267,16 @@ function normalizeConfig(raw, options = {}) {
 }
 
 // Validate config structure and types
-function resolveConfiguredChannels(cfg) {
+function resolveConfiguredChannels(cfg, library) {
   if (!cfg.upstreams.some(up => "modelMappings" in up || "channelId" in up || up.provider === "github-copilot" || up.copilot != null || up.auth?.mode === "githubCopilot")
     && !cfg.models.some(model => "selectedBinding" in model || "canonicalModelId" in model || "bindingOverride" in model)) return cfg;
-  const ids = new Set([...listPricingDefinitions(), ...listArchivedPricingDefinitions()].map(card => card.id));
+  const ids = new Set([...(library?.definitions ?? listPricingDefinitions()), ...(library?.archived ?? listArchivedPricingDefinitions())].map(card => card.id));
   cfg.models = resolveChannelModels(cfg, ids);
   return cfg;
 }
 
-function validateConfig(cfg) {
-  resolveConfiguredChannels(cfg);
+function validateConfig(cfg, library) {
+  resolveConfiguredChannels(cfg, library);
   const distributionProfile = resolveDistributionProfile(cfg);
   if (!DISTRIBUTION_PROFILES.has(distributionProfile)) {
     throw new Error("distribution.profile must be minimum or nextgen");
@@ -1871,7 +1872,7 @@ function validateConfig(cfg) {
       throw new Error(`models[${idx}].hostingMode must be azure or anthropic`);
     }
     const hostingMode = String(model.hostingMode || "").trim().toLowerCase();
-    const pricingDefinition = findPricingDefinitionForModel(model);
+    const pricingDefinition = findPricingDefinitionForModel(model, library);
     const supportedHostingModes = Array.isArray(pricingDefinition?.hostingModes)
       ? pricingDefinition.hostingModes
       : [];
@@ -2132,7 +2133,7 @@ function validateConfig(cfg) {
       }
     }
   }
-  const modelCatalogSnapshot = compileModelCatalog(cfg);
+  const modelCatalogSnapshot = compileModelCatalog(cfg, library.definitions, library.archived);
   for (const descriptor of modelCatalogSnapshot.descriptors) {
     const model = descriptor.model;
     const previous = currentConfig?.models.find(entry => entry.id === model.id);
@@ -2166,6 +2167,7 @@ async function installPreparedConfig(prepared) {
   validateRuntimeStoreTransition(config);
   await copilotRuntime.activateChanges(config);
   setRuntimeStoreConfig(config, { refreshLocalBuffer });
+  if (prepared.library) installPricingLibrary(prepared.library);
   installModelCatalogSnapshot(modelCatalogSnapshot);
   copilotRuntime.apply(config);
   currentConfig = config;
@@ -2175,9 +2177,9 @@ async function installPreparedConfig(prepared) {
   pendingApplication = null;
 }
 
-async function prepareApplication(config, modelCatalogSnapshot, refreshLocalBuffer, deferApplication, historyId = null) {
+async function prepareApplication(config, modelCatalogSnapshot, library, refreshLocalBuffer, deferApplication, historyId = null) {
   setPersistenceConfig(config);
-  pendingApplication = { config, modelCatalogSnapshot, refreshLocalBuffer, historyId };
+  pendingApplication = { config, modelCatalogSnapshot, library, refreshLocalBuffer, historyId };
   if (!deferApplication) await installPreparedConfig(pendingApplication);
 }
 
@@ -2195,6 +2197,7 @@ export function applyPreparedProxyConfig(configure) {
       const issues = getConfiguredModelBindingIssues(prepared.config, snapshot);
       if (issues.length) throw new Error(issues[0].message);
       prepared.modelCatalogSnapshot = snapshot;
+      prepared.library = null;
     }
     try {
       configure(prepared.config);
@@ -2208,19 +2211,20 @@ export function applyPreparedProxyConfig(configure) {
 
 async function loadConfig({ discardPending = false, deferApplication = false } = {}) {
   let prepared;
+  const library = preparePricingLibrary();
   await readPersistedConfigText({
     discardPending,
     async validate(rawText) {
       const raw = JSON.parse(rawText);
       validateRawBooleanFlags(raw);
       const optimized = optimizeV2Config(raw);
-      const normalizedPersistedConfig = normalizeConfig(optimized.config, { applyEnvironment: false });
+      const normalizedPersistedConfig = normalizeConfig(optimized.config, { applyEnvironment: false, library });
       const validated = validateConfig(
-        applyDistributionProfile(applyConfigEnvironmentOverrides(cloneConfig(normalizedPersistedConfig)))
+        applyDistributionProfile(applyConfigEnvironmentOverrides(cloneConfig(normalizedPersistedConfig))), library
       );
       validateRuntimeStoreTransition(validated.config);
       if (await copilotRuntime.restore(validated.config, !currentConfig)) {
-        validated.modelCatalogSnapshot = compileModelCatalog(validated.config);
+        validated.modelCatalogSnapshot = compileModelCatalog(validated.config, library.definitions, library.archived);
       }
       prepared = { raw, optimized, normalizedPersistedConfig, ...validated };
     }
@@ -2232,7 +2236,7 @@ async function loadConfig({ discardPending = false, deferApplication = false } =
   persistedConfig = normalizedPersistedConfig;
   configDeprecations = collectConfigDeprecations(raw);
   configCleanupRequired = configDeprecations.length > 0 && !optimized.upgraded;
-  await prepareApplication(cfg, modelCatalogSnapshot, true, deferApplication);
+  await prepareApplication(cfg, modelCatalogSnapshot, library, true, deferApplication);
   return cfg;
 }
 
@@ -2292,15 +2296,16 @@ async function saveConfigInternal(nextConfig, { expectedRevision, actor, action,
         return previous ? key : { ...key, modelAccessMode: "selected" };
       }) };
     }
+    const library = preparePricingLibrary();
     const normalized = preserveDistributionManagedFields(
       preserveEnvironmentManagedFields(
-        normalizeConfig(nextConfig, { applyEnvironment: false }),
+        normalizeConfig(nextConfig, { applyEnvironment: false, library }),
         persistedConfig
       ),
       persistedConfig
     );
     const { config: validated, modelCatalogSnapshot } = validateConfig(
-      applyDistributionProfile(applyConfigEnvironmentOverrides(cloneConfig(normalized)))
+      applyDistributionProfile(applyConfigEnvironmentOverrides(cloneConfig(normalized))), library
     );
     validateRuntimeStoreTransition(validated);
     await copilotRuntime.prepare(validated, persistedConfig, { rollback: action === "rollback" });
@@ -2311,7 +2316,7 @@ async function saveConfigInternal(nextConfig, { expectedRevision, actor, action,
     persistedConfig = normalized;
     configDeprecations = collectConfigDeprecations(nextConfig);
     configCleanupRequired = false;
-    await prepareApplication(validated, modelCatalogSnapshot, false, deferApplication, getPersistenceSummary(validated).historyEntryId);
+    await prepareApplication(validated, modelCatalogSnapshot, library, false, deferApplication, getPersistenceSummary(validated).historyEntryId);
     return validated;
 }
 

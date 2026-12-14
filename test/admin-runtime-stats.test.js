@@ -718,6 +718,41 @@ test("App tier repair stays in the draft until reviewed save and preserves share
   await testing.waitFor(() => assert.ok(!view.container.querySelector(".save-dock")));
 });
 
+test("App preserves edits made during save and submits the next draft against the new revision", async context => {
+  const { default: App } = await vite.ssrLoadModule("/admin-ui/src/App.jsx");
+  const original = { server: { host: "initial" }, models: [], upstreams: [], access: {} };
+  const first = deferred();
+  const writes = [];
+  context.mock.method(window, "confirm", () => true);
+  context.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    const path = new URL(url, "http://localhost").pathname;
+    if (path.endsWith("/config")) {
+      if (options.method !== "PUT") return Response.json(original, { headers: { etag: '"v1"' } });
+      const config = JSON.parse(options.body);
+      writes.push([config.server.host, options.headers["If-Match"]]);
+      if (writes.length === 1) await first.promise;
+      return Response.json({ config }, { headers: { etag: '"v2"' } });
+    }
+    if (path.endsWith("/pricing-library")) return Response.json({ items: [{ id: "unused" }] });
+    if (path.endsWith("/runtime")) return Response.json({ runtime: {} });
+    return Response.json({});
+  });
+  const view = testing.render(React.createElement(I18nProvider, null, React.createElement(App)));
+  const host = await view.findByLabelText("Server Host");
+  const save = () => {
+    testing.fireEvent.click(view.getByRole("button", { name: "Review & Save" }));
+    testing.fireEvent.click(testing.within(view.getByRole("dialog")).getByRole("button", { name: "Save", exact: true }));
+  };
+  testing.fireEvent.change(host, { target: { value: "first" } });
+  save();
+  testing.fireEvent.change(host, { target: { value: "second" } });
+  await testing.act(async () => first.resolve());
+  assert.equal(view.getByLabelText("Server Host").value, "second");
+  save();
+  await testing.waitFor(() => assert.ok(!view.container.querySelector(".save-dock")));
+  assert.deepEqual(writes, [["first", '"v1"'], ["second", '"v2"']]);
+});
+
 test("configuration conflict compares latest settings without replacing the draft or revision", async context => {
   const { default: App } = await vite.ssrLoadModule("/admin-ui/src/App.jsx");
   const original = { server: { host: "old-host" }, models: [], upstreams: [], access: {} };
