@@ -125,6 +125,8 @@ npm run test:routes
 
 CI ([ci.yml](.github/workflows/ci.yml)) runs `cards:check`, `test:unit` and `test:perf:offline` with PostgreSQL, `test:routes`, an admin compile into a temporary directory, and `npm audit --audit-level=moderate`. To check admin compilation without replacing committed assets, run `./node_modules/.bin/vite build --config admin-ui/vite.config.js --outDir "$(mktemp -d)"`.
 
+After all task changes are complete, run a final local contract check before handing off or pushing. Always run `git diff --check`, `npm run cards:check`, and `npm audit --audit-level=moderate`, even when dependency files did not change: new advisories can fail CI against an unchanged lockfile. Rerun the other applicable CI checks above against the final changes, respecting the card-only admin build restriction and the disposable PostgreSQL requirement. Report failures and checks not run (with reasons); focused tests alone do not establish that the CI contract passes.
+
 Run CLI, real-upstream (including `npm run test:real:matrix`), and latency checks only with their [documented prerequisites](test/README.md). Record unrun checks; mocks and the coarse offline performance gate do not establish live-provider latency, billing, or deployment acceptance.
 
 ## Worktree And Generated Files
