@@ -241,6 +241,28 @@ test("configured models can still resolve archived definitions at runtime", () =
   assert.equal(snapshot.descriptors[0].definition.status, "ga");
 });
 
+test("December archives leave active discovery without breaking configured models or channel mappings", () => {
+  const copilotIds = ["gemini-3.8-flash", "gemini-4-argon"];
+  const ids = [...copilotIds, "whisper-1", "Kimi-K2.5"];
+  const active = listPricingDefinitions();
+  for (const id of ids) {
+    assert.equal(active.some(card => card.id === id), false, id);
+  }
+
+  const archived = new Map(listArchivedPricingDefinitions().map(card => [card.id, card]));
+  const snapshot = compileModelCatalog({
+    upstreams: [{
+      name: "copilot",
+      modelMappings: copilotIds.map(id => ({ sourceModelId: id, canonicalModelId: id, enabled: true }))
+    }],
+    models: ids.map(id => ({ id: `existing-${id}`, pricingRef: id }))
+  }, active);
+  for (const id of ids) {
+    assert.ok(archived.has(id), id);
+    assert.deepEqual(resolveModelDescriptor(`existing-${id}`, snapshot).definition, archived.get(id), id);
+  }
+});
+
 test("October archives preserve configured bindings and historical metadata without active templates", () => {
   const archived = new Map(listArchivedPricingDefinitions().map(card => [card.id, card]));
   const ids = ["gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4o", "o1-preview", "GLM-5.2"];
@@ -579,7 +601,6 @@ test("reviewed Azure limits and provider-specific effort metadata remain complet
   const byId = new Map(listPricingDefinitions().map(card => [card.id, card]));
   for (const [id, input, output] of [
     ["DeepSeek-V4-Flash", 1000000, 384000],
-    ["Kimi-K2.5", 262144, 262144],
     ["grok-4", 262000, 8192],
     ["grok-4.3", 200000, 8192],
     ["gpt-5-pro", 272000, 128000]
@@ -724,7 +745,6 @@ test("Azure Grok reasoning profiles pass through protocol fields without inventi
 test("all active cards with unresolved token limits are explicitly reviewed", () => {
   const expectedUnresolvedIds = [
     "DeepSeek-V4.1-Flash-1017",
-    "gemini-4-argon",
     "gemini-4-hydrogen",
     "gemini-4-neon",
     "gpt-4o-mini-transcribe",
@@ -741,8 +761,7 @@ test("all active cards with unresolved token limits are explicitly reviewed", ()
     "mai-voice-2.1",
     "mai-voice-2.1-flash",
     "mai-voice-2",
-    "model-router",
-    "whisper-1"
+    "model-router"
   ].sort();
   const actualUnresolvedIds = listPricingDefinitions()
     .filter((definition) => (

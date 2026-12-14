@@ -34,8 +34,6 @@ test("Gemini and MAI Copilot discoveries bind exact Catalog IDs without inheriti
   const geminiTools = [...visionTools, "parallel-tool-calling", "streaming"];
   const toolUse = ["code-optimized", "function-calling"];
   const cases = [
-    ["gemini-3.8-flash", [0.75, 0.075, 3.75], threeLevels, geminiTools],
-    ["gemini-4-argon", [2, 0.1, 10], undefined, ["code-optimized", "reasoning"]],
     ["gemini-4-carbon", [2, 0.1, 10], threeLevels, geminiTools],
     ["gemini-4-hydrogen", [1.5, 0.075, 7.5], undefined, toolUse],
     ["gemini-4-neon", [3, 0.15, 15], undefined, toolUse],
@@ -107,7 +105,7 @@ test("MAI Code 2 Flash's Foundry template keeps its own limits, reasoning profil
 
 test("Azure source priority records exact direct and Fireworks Global rates without enabling opt-outs", async () => {
   const expected = [
-    ["kimi-k2.5", [0.6, 0.1, 3]],
+    ["archive/kimi-k2.5", [0.6, 0.1, 3]],
     ["kimi-k2.6", [0.95, 0.16, 4]],
     ["glm-5.3-flash", [0.188, 0.038, 0.625]],
     ["deepseek-v4.1-flash", [0.375, 0.008, 1.5]],

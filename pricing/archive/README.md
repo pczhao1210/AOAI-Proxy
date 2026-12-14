@@ -2,7 +2,8 @@
 
 These definitions are retained for migration and historical pricing reference.
 They are intentionally outside the active `pricing/*.json` surface and are not
-loaded by the backend Model Catalog or the admin UI bundled template library.
+offered as active definitions or bundled admin templates. The backend can
+still resolve locally available archived definitions for existing bindings.
 The default GitHub sync path is also non-recursive and ignores this directory;
 an administrator who explicitly configures a different sync path remains
 responsible for that path's contents.
@@ -68,3 +69,18 @@ Opus 4.6/4.7/4.8 and Sonnet 4.6 as active in its
 Old GPT/Codex cards, Azure-direct DeepSeek cards and other provider-specific
 audio/realtime cards were not removed merely because newer models exist.
 No live usage statistics were used to classify a card as unused.
+
+## 2026-12-14 additions
+
+These cards were moved without changing their JSON.
+
+| Card | Exact offering and evidence |
+| --- | --- |
+| [gemini-3.8-flash.json](gemini-3.8-flash.json) | GitHub Copilot deprecation scheduled for 2026-12-14; replacement Gemini 4 Hydrogen. |
+| [gemini-4-argon.json](gemini-4-argon.json) | GitHub Copilot deprecation scheduled for 2026-12-14; replacement Gemini 4 Carbon. |
+| [whisper-1.json](whisper-1.json) | OpenAI API Deprecated since 2026-08-26; shutdown scheduled for 2027-02-26. |
+| [kimi-k2.5.json](kimi-k2.5.json) | Azure-direct Foundry Preview; administrator-approved early archive ahead of scheduled retirement on 2027-01-26. |
+
+Sources: [GitHub Copilot announcement](https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december/),
+[OpenAI deprecations](https://developers.openai.com/api/docs/deprecations),
+and the [Azure retirement schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule).

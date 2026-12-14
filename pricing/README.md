@@ -199,8 +199,9 @@ only JSON files directly under `pricing/`; it does not recurse into
 subdirectories. GitHub pricing sync likewise accepts only JSON file entries
 directly under the configured path, and the admin UI bundle uses the
 non-recursive `pricing/*.json` glob. Keeping retired cards under `archive/`
-therefore excludes them from runtime catalog compilation, GitHub sync, and
-bundled UI template updates without deleting their metadata.
+therefore excludes them from the active catalog, GitHub sync, and bundled UI
+template updates. Existing configured models can still resolve locally
+available archived definitions.
 
 When archiving a card, verify the provider-specific lifecycle and preserve the
 card's original filename. Do not archive a card solely because another
@@ -261,11 +262,10 @@ node --test test/model-card-source-priority.test.js test/model-card-format.test.
 
 #### GitHub Copilot Gemini and MAI Code 2 (2026-11-28)
 
-The Copilot mapping picker can now match [Gemini 3.8 Flash](gemini-3.8-flash.json),
-Gemini 4 [Argon](gemini-4-argon.json), [Carbon](gemini-4-carbon.json),
+The Copilot mapping picker can match Gemini 4 [Carbon](gemini-4-carbon.json),
 [Hydrogen](gemini-4-hydrogen.json), [Neon](gemini-4-neon.json),
 [MAI Code 2](mai-code-2.json) and [MAI Code 2 Flash](mai-code-2-flash.json)
-by their exact upstream IDs. In the supplied discovery all seven route to Chat
+by their exact upstream IDs. In the supplied discovery all five route to Chat
 Completions. This is not a permanent route or a grant: refresh discovery on
 the authorized channel, select the mapping, then separately publish and save.
 See the [picker troubleshooting guide](../docs/configuration/feature-flags.zh-CN.md#copilot-型号为什么不能勾选).
@@ -273,12 +273,13 @@ See the [picker troubleshooting guide](../docs/configuration/feature-flags.zh-CN
 The Gemini cards describe **GitHub Copilot**, not Google's direct API. Limits
 and effort choices are included only where corroborated by exact-model
 Copilot evidence; a different account or discovery API version can report
-different limits. The five Gemini cards and the MAI flagship have no ordinary
+different limits. The three active Gemini cards and the MAI flagship have no ordinary
 upstream template. Their [GitHub AI-credit prices](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
 are reference rates, not automatic charges. Check the dated promotions before
 setting a channel price; missing cache-write rates do not mean zero.
-GitHub has [announced deprecation on 2026-12-14](https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december/)
-for Gemini 3.8 Flash (replacement: Hydrogen) and Argon (replacement: Carbon).
+[Gemini 3.8 Flash](archive/gemini-3.8-flash.json) and [Gemini 4 Argon](archive/gemini-4-argon.json)
+were archived following [GitHub's 2026-12-14 deprecation announcement](https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december/);
+use Hydrogen and Carbon, respectively, for new mappings.
 The cards do not automatically rebind either model.
 
 MAI Code 2 Flash also has an [Azure-direct offering](https://ai.azure.com/catalog/models/mai-code-2-flash).
