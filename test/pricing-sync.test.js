@@ -168,7 +168,7 @@ test("remote compact cards preserve source form and activate complete template a
 });
 
 test("remote sync retains new model routes, reference prices and disabled automatic token pricing", async () => {
-  const ids = ["gpt-6.2-sol", "gpt-6.2-astra", "mai-image-2.7", "mai-image-2.7-flash"];
+  const ids = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "mai-image-2.7", "mai-image-2.7-flash"];
   const cards = await Promise.all(ids.map(async id => JSON.parse(
     await fs.readFile(new URL(`../pricing/${id}.json`, import.meta.url), "utf8")
   )));
@@ -184,10 +184,16 @@ test("remote sync retains new model routes, reference prices and disabled automa
         "mai-image": "/mai/v1/images/generations",
         "mai-image-edits": "/mai/v1/images/edits"
       }
+    }, {
+      name: "openai", provider: "openai", baseUrl: "https://api.openai.com",
+      routes: { "chat/completions": "/v1/chat/completions", responses: "/v1/responses" }
     }],
     models: []
   };
-  for (const card of cards) config.models.push(buildModelFromPricingTemplate(card, "azure", config));
+  for (const card of cards) {
+    const upstream = card.provider === "openai" ? "openai" : "azure";
+    config.models.push(buildModelFromPricingTemplate(card, upstream, config));
+  }
   const files = cards.map(card => ({
     type: "file", name: `${card.id}.json`, download_url: `https://download.test/${card.id}.json`
   }));

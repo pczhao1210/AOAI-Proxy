@@ -1,0 +1,65 @@
+{
+  "id": "claude-fable-5-2-fast",
+  "displayName": "Claude Fable 5.2 Fast",
+  "provider": "anthropic",
+  "family": "claude-5",
+  "modelVersion": "1",
+  "status": "ga",
+  "contextWindow": 1000000,
+  "maxOutputTokens": 128000,
+  "hostingModes": ["anthropic"],
+  "defaultHostingMode": "anthropic",
+  "interfacesByHostingMode": {
+    "anthropic": ["messages"]
+  },
+  "interfaces": ["messages"],
+  "defaultInterface": "messages",
+  "inputModalities": ["text", "image"],
+  "outputModalities": ["text"],
+  "capabilities": ["reasoning", "vision", "function-calling", "structured-outputs", "computer-use", "streaming"],
+  "protocolProfiles": {
+    "messages": {
+      "thinking": {
+        "parameter": "thinking.type",
+        "types": ["adaptive"],
+        "default": "adaptive",
+        "validation": "passthrough"
+      },
+      "reasoning": {
+        "parameter": "output_config.effort",
+        "levels": ["low", "medium", "high", "xhigh", "max"],
+        "default": "high",
+        "validation": "passthrough"
+      }
+    }
+  },
+  "pricing": {
+    "currency": "USD",
+    "billingUnit": "1M tokens",
+    "sourceType": "azure-official",
+    "status": "published",
+    "inputPer1mTokens": 16,
+    "cachedInputPer1mTokens": 0.4,
+    "cacheWrite5mPer1mTokens": 20,
+    "cacheWrite1hPer1mTokens": 32,
+    "outputPer1mTokens": 80
+  },
+  "proxyTemplate": {},
+  "sources": {
+    "capabilities": "https://platform.claude.com/docs/en/build-with-claude/fast-mode#how-fast-mode-works",
+    "limits": "https://ai.azure.com/catalog/models/claude-fable-5-2-fast",
+    "lifecycle": "https://ai.azure.com/catalog/models/claude-fable-5-2-fast",
+    "hosting": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models#available-claude-models",
+    "reasoning": "https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2#thinking-and-tool-choice",
+    "pricing": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/claude-fable-5-2-and-mythos-5-2-bring-frontier-intelligence-to-microsoft-foundry/4564282",
+    "cachePricing": "https://platform.claude.com/docs/en/about-claude/pricing#prompt-caching",
+    "fastMode": "https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing",
+    "azureBilling": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models-billing"
+  },
+  "notes": [
+    "The exact Foundry catalog entry and launch announcement list GA; the Microsoft Learn model roster still lists Preview. The selected Foundry deployment runs on Anthropic infrastructure and uses native Messages.",
+    "This model ID selects speed at deployment time. Omit speed from requests to Foundry; the standalone -fast model ID is not a Claude API model ID. Anthropic documents the same capabilities and thinking/effort controls as standard Fable 5.2.",
+    "maxInputTokens is not separately published for this deployment. The published 1M limit is the context window, not a separately verified input ceiling.",
+    "The Foundry launch table publishes Fast rates for Messages with no Batch rates. Its CCU documentation delegates token pricing to Anthropic, whose documented 2x cache multiplier on the Fast base input rate supplies the 1-hour write price."
+  ]
+}

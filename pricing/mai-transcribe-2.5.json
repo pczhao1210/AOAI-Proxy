@@ -1,0 +1,48 @@
+{
+  "id": "mai-transcribe-2.5",
+  "displayName": "MAI-Transcribe-2.5",
+  "provider": "microsoft",
+  "family": "mai-transcribe",
+  "modelVersion": "2026-12-03",
+  "status": "preview",
+  "hostingModes": ["azure"],
+  "defaultHostingMode": "azure",
+  "interfaces": ["audio/transcriptions"],
+  "defaultInterface": "audio/transcriptions",
+  "inputModalities": ["audio"],
+  "outputModalities": ["text"],
+  "capabilities": ["speech-to-text", "transcription", "speaker-diarization"],
+  "proxyAdapters": {
+    "responses": "azure-speech-transcribe"
+  },
+  "pricing": {
+    "currency": "USD",
+    "billingUnit": "second",
+    "sourceType": "azure-official",
+    "status": "published",
+    "billingIncrementSeconds": 1,
+    "perSecond": 0.00002777777777777778
+  },
+  "proxyTemplate": {
+    "targetModel": "MAI-Transcribe-2.5",
+    "routes": {
+      "audio/transcriptions": "azure-speech-transcribe"
+    }
+  },
+  "sources": {
+    "capabilities": "https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe",
+    "limits": "https://learn.microsoft.com/en-us/rest/api/speechtotext/transcriptions/transcribe",
+    "catalog": "https://ai.azure.com/catalog/models/MAI-Transcribe-2.5",
+    "lifecycle": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-5-1-on-multilingual-accuracy-and-speed-at-0-10-per-hour-of-audi/4578746/",
+    "pricing": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-5-1-on-multilingual-accuracy-and-speed-at-0-10-per-hour-of-audi/4578746/",
+    "billing": "https://azure.microsoft.com/en-us/pricing/details/speech/",
+    "promotion": "https://microsoft.ai/models/mai-transcribe-2-5/"
+  },
+  "notes": [
+    "The Foundry catalog lists version 2026-12-03 and labels the catalog entry GA; the Azure Speech launch announcement identifies the selected Fast Transcription deployment as public preview.",
+    "Use a Speech resource baseUrl such as https://RESOURCE.cognitiveservices.azure.com and enable media.http.enabled. The adapter sends enhancedMode.model=MAI-Transcribe-2.5 to Speech Fast Transcription, not to an OpenAI transcription endpoint.",
+    "Use the native Speech route for diarization, word-level timestamps, transcription style, and up to 10000 bias keywords; the standard proxy adapters only map supported transcription fields and result text.",
+    "The Speech REST reference limits recordings to under two hours and under 250 MB, while the catalog capsule lists 300 MB. Diarization can impose shorter limits; use the Speech endpoint's documented limits. Text-token limits do not apply.",
+    "Microsoft's exact-model launch price is USD 0.10 per audio hour, billed in Speech's one-second increments. Microsoft labels the rate limited-time; a post-promotion rate for this exact model was not verified. Do not copy the earlier model's standard rate."
+  ]
+}

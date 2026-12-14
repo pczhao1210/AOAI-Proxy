@@ -736,6 +736,7 @@ test("all active cards with unresolved token limits are explicitly reviewed", ()
     "gpt-realtime-translate",
     "gpt-realtime-whisper",
     "mai-transcribe-2",
+    "mai-transcribe-2.5",
     "mai-voice-2-flash",
     "mai-voice-2.1",
     "mai-voice-2.1-flash",
@@ -973,6 +974,92 @@ test("GPT-6.2 cards import native profiles and retain safe, complete Azure price
     }
     const request = chatToResponsesRequest({ messages: [{ role: "user", content: "hello" }] }, model.targetModel, descriptor);
     assert.equal(request.reasoning?.effort, undefined);
+  }
+});
+
+test("GPT-6.3 Astra routes to OpenAI Responses without importing reference-only pricing", () => {
+  const definitions = listPricingDefinitions();
+  const id = "gpt-6.3-astra";
+  const card = definitions.find(definition => definition.id === id);
+  assert.ok(card, id);
+  const upstream = {
+    name: "openai", provider: "openai", baseUrl: "https://api.openai.com",
+    routes: { "chat/completions": "/v1/chat/completions", responses: "/v1/responses" }
+  };
+  const imported = { models: [], upstreams: [upstream] };
+  const model = buildModelFromPricingTemplate(card, upstream.name, imported);
+  imported.models.push(model);
+  upsertPricingCatalogEntry(imported, card);
+  assert.equal(model.targetModel, id);
+  assert.equal(model.pricingRef, id);
+  assert.equal(imported.access?.pricingCatalog?.[id], undefined);
+  assert.equal(getModelCardPricing(card), null);
+  assert.equal(card.pricing.sourceType, "openai-official");
+  assert.deepEqual(card.pricing.tiers.map(tier => [
+    tier.inputPer1mTokens, tier.cachedInputPer1mTokens, tier.cacheWritePer1mTokens,
+    tier.cacheWrite12hPer1mTokens, tier.outputPer1mTokens
+  ]), [[8, 0.4, 10, 20, 40], [16, 0.8, 20, 40, 60]]);
+  const reference = compilePricingPolicy(card.pricing);
+  for (const [input, tierId] of [[272000, "short <=272K"], [272001, "long >272K"]]) {
+    const cost = calculateTokenCost(reference, {
+      input_tokens: input, output_tokens: 1000, input_tokens_details: { cached_tokens: 1000 }
+    }, { backendProtocol: "responses" });
+    assert.equal(cost.tier.id, tierId);
+  }
+
+  const descriptor = resolveModelDescriptor(model.id, compileModelCatalog(imported, definitions));
+  assert.equal(descriptor.defaultInterface, "responses");
+  assert.deepEqual(descriptor.inputModalities, ["text", "image", "audio"]);
+  assert.deepEqual(descriptor.tokenLimits, { contextWindow: 1050000, maxInputTokens: 922000, maxOutputTokens: 128000 });
+  assert.deepEqual(descriptor.interfaces, ["chat/completions", "responses"]);
+  for (const protocol of descriptor.interfaces) {
+    const profile = getDescriptorProtocolProfile(descriptor, protocol);
+    assert.deepEqual(profile.reasoning.levels, ["low", "medium", "high", "xhigh", "max"]);
+    assert.equal(profile.reasoning.default, "");
+    const plan = resolveRoutePlan({ routeKey: protocol, model, upstream, descriptor });
+    assert.equal(plan.targetUrl, "https://api.openai.com/v1/responses");
+    assert.equal(plan.backendRouteKey, "responses");
+  }
+  const messages = [{ role: "user", content: "hello" }];
+  const explicit = chatToResponsesRequest({ messages, reasoning_effort: "max" }, model.targetModel, descriptor);
+  assert.equal(explicit.reasoning.effort, "max");
+  const omitted = chatToResponsesRequest({ messages }, model.targetModel, descriptor);
+  assert.equal(omitted.reasoning?.effort, undefined);
+});
+
+test("Foundry Fable 5.2 templates bind separate native deployments and TTL rates", () => {
+  const definitions = listPricingDefinitions();
+  const upstream = {
+    ...config.upstreams[0], baseUrl: "https://example.services.ai.azure.com",
+    routes: { messages: "/anthropic/v1/messages" }
+  };
+  for (const [id, input, cached, fiveMinutes, oneHour, output] of [
+    ["claude-fable-5-2", 8, 0.2, 10, 16, 40],
+    ["claude-fable-5-2-fast", 16, 0.4, 20, 32, 80]
+  ]) {
+    const card = definitions.find(definition => definition.id === id);
+    assert.ok(card, id);
+    const imported = { models: [], upstreams: [upstream] };
+    const model = buildModelFromPricingTemplate(card, upstream.name, imported);
+    imported.models.push(model);
+    upsertPricingCatalogEntry(imported, card);
+    assert.equal(model.targetModel, id);
+    assert.equal(model.hostingMode, "anthropic");
+    const descriptor = resolveModelDescriptor(model.id, compileModelCatalog(imported, definitions));
+    assert.deepEqual(descriptor.interfaces, ["messages"]);
+    assert.deepEqual(descriptor.tokenLimits, { contextWindow: 1000000, maxInputTokens: null, maxOutputTokens: 128000 });
+    const { reasoning, thinking } = getDescriptorProtocolProfile(descriptor, "messages");
+    assert.deepEqual(reasoning.levels, ["low", "medium", "high", "xhigh", "max"]);
+    assert.equal(reasoning.default, "high");
+    assert.deepEqual(thinking.types, ["adaptive"]);
+    assert.equal(thinking.default, "adaptive");
+    const plan = resolveRoutePlan({ routeKey: "messages", model, upstream, descriptor });
+    assert.equal(plan.targetUrl, "https://example.services.ai.azure.com/anthropic/v1/messages");
+    const pricing = imported.access.pricingCatalog[id];
+    assert.deepEqual([
+      pricing.inputPer1mTokens, pricing.cachedInputPer1mTokens, pricing.cacheWrite5mPer1mTokens,
+      pricing.cacheWrite1hPer1mTokens, pricing.outputPer1mTokens
+    ], [input, cached, fiveMinutes, oneHour, output], id);
   }
 });
 
@@ -1504,8 +1591,16 @@ test("MAI Thinking templates and default route use the native Foundry Chat endpo
 
 test("MAI Speech templates select native paths without OpenAI deployment routing", () => {
   const bundledDefinitions = listPricingDefinitions();
-  for (const id of ["mai-voice-2.1", "mai-voice-2.1-flash", "mai-transcribe-2"]) {
+  for (const id of ["mai-voice-2.1", "mai-voice-2.1-flash", "mai-transcribe-2", "mai-transcribe-2.5"]) {
     const definition = bundledDefinitions.find(entry => entry.id === id);
+    assert.ok(definition, id);
+    if (id === "mai-transcribe-2.5") {
+      const imported = buildModelFromPricingTemplate(definition, "speech", { models: [] });
+      assert.equal(imported.targetModel, "MAI-Transcribe-2.5");
+      assert.equal(imported.pricingRef, id);
+      assert.equal(definition.pricing.billingIncrementSeconds, 1);
+      assert.equal(definition.pricing.perSecond, 0.10 / 3600);
+    }
     const routeKey = definition.interfaces[0];
     const expectedPath = routeKey === "audio/speech" ? "/cognitiveservices/v1"
       : "/speechtotext/transcriptions:transcribe?api-version=2025-10-15";

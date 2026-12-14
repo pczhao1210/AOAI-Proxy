@@ -287,6 +287,24 @@ native interfaces; its prices are commercial Azure Global Standard meters.
 On a Copilot binding, only that channel's discovered routes and explicit
 mapping price apply, not the Foundry default or rate.
 
+#### November–December 2026 catalog additions
+
+- [GPT-6.3 Astra](gpt-6.3-astra.json) uses the public OpenAI API. The
+  [Foundry entry](https://ai.azure.com/catalog/models/gpt-6.3-astra) lists a
+  revision but says testing is ongoing. Bind the model to `https://api.openai.com`
+  with upstream routes `/v1/responses` and `/v1/chat/completions`, not the
+  Azure `/openai/v1/` paths. The Chat template uses Responses; Responses also
+  supports native audio input. The OpenAI rates are reference-only because
+  automatic pricing cannot select between 30-minute and 12-hour cache writes.
+- [MAI-Transcribe-2.5](mai-transcribe-2.5.json) uses the existing Azure Speech
+  adapter with its own `MAI-Transcribe-2.5` target. The launch price is
+  USD 0.10 per audio hour in one-second increments. Verify the current price
+  before using the estimate after the limited-time offer.
+- [Claude Fable 5.2](claude-fable-5-2.json) and
+  [Fable 5.2 Fast](claude-fable-5-2-fast.json) are separate Anthropic-hosted
+  Foundry deployments with native Messages and distinct cache read/write rates.
+  Bind a Fast deployment by ID, not with a `speed` request option.
+
 #### 2026-11-18 catalog additions
 
 - [MAI Image 2.7](mai-image-2.7.json) and

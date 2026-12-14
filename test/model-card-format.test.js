@@ -420,6 +420,49 @@ test("GPT-6.2 raw cards preserve reasoning choices without inventing Azure defau
   }
 });
 
+test("GPT-6.3 Astra raw card uses the exact OpenAI reasoning choices without a guessed default", async () => {
+  const card = JSON.parse(await fs.readFile(new URL("../pricing/gpt-6.3-astra.json", import.meta.url), "utf8"));
+  const levels = ["low", "medium", "high", "xhigh", "max"];
+  assert.deepEqual(card.protocolProfiles, {
+    "chat/completions": {
+      request: { outputTokenParameter: "max_completion_tokens" },
+      reasoning: { parameter: "reasoning_effort", levels, validation: "passthrough" }
+    },
+    responses: {
+      reasoning: { parameter: "reasoning.effort", levels, validation: "passthrough" }
+    }
+  });
+  assert.deepEqual(validateModelCard(card), {
+    errors: [],
+    warnings: [
+      "protocolProfiles.chat/completions.reasoning.default: not recorded; do not assume a family default",
+      "protocolProfiles.responses.reasoning.default: not recorded; do not assume a family default"
+    ]
+  });
+  assert.equal(Object.hasOwn(card, "modelVersion"), false, "the Foundry revision is not an OpenAI API snapshot");
+});
+
+test("Fable 5.2 raw cards preserve required adaptive thinking and the provider effort default", async () => {
+  for (const id of ["claude-fable-5-2", "claude-fable-5-2-fast"]) {
+    const card = JSON.parse(await fs.readFile(new URL(`../pricing/${id}.json`, import.meta.url), "utf8"));
+    assert.deepEqual(card.protocolProfiles, {
+      messages: {
+        thinking: { parameter: "thinking.type", types: ["adaptive"], default: "adaptive", validation: "passthrough" },
+        reasoning: {
+          parameter: "output_config.effort",
+          levels: ["low", "medium", "high", "xhigh", "max"],
+          default: "high",
+          validation: "passthrough"
+        }
+      }
+    }, id);
+    assert.deepEqual(validateModelCard(card), {
+      errors: [],
+      warnings: ["maxInputTokens: not recorded; add only with deployment-specific evidence"]
+    }, id);
+  }
+});
+
 test("Kimi K3.1 Pro raw card preserves exact Azure facts and publisher-only reasoning metadata", async () => {
   const card = JSON.parse(await fs.readFile(new URL("../pricing/kimi-k3.1-pro.json", import.meta.url), "utf8"));
   assert.equal(card.id, "Kimi-K3.1-Pro");
