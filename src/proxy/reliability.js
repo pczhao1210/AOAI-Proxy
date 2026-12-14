@@ -1,19 +1,7 @@
+import { normalizeRouteProfileKey } from "./request-policy.js";
+
 function asPlainObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
-}
-
-function normalizeRouteProfile(routeKey) {
-  if (routeKey === "chat/completions") return "chatCompletions";
-  if (routeKey === "responses") return "responses";
-  if (routeKey === "images/generations") return "imageGenerations";
-  return routeKey;
-}
-
-function pickNumber(...values) {
-  for (const value of values) {
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-  }
-  return undefined;
 }
 
 function pickInteger(...values) {
@@ -38,7 +26,7 @@ export function resolveUpstreamPolicy(config, options = {}) {
   const timeoutCfg = asPlainObject(proxyCfg.timeouts);
   const retryCfg = asPlainObject(proxyCfg.retries);
   const routeProfiles = asPlainObject(config?.routing?.routeProfiles);
-  const routeProfile = asPlainObject(routeProfiles[normalizeRouteProfile(options.routeKey)]);
+  const routeProfile = asPlainObject(routeProfiles[normalizeRouteProfileKey(options.routeKey)]);
   const routeTimeouts = asPlainObject(routeProfile.timeouts || routeProfile.timeoutProfile);
   const modelTimeouts = asPlainObject(options.model?.timeoutProfile);
   const modelRetries = asPlainObject(options.model?.retryProfile);

@@ -560,8 +560,8 @@ export async function acquireRequestGovernance(config, consumer, model, now = Da
       message: "Historical key usage is temporarily unavailable; retry after runtime storage recovers" };
   }
 
-  if (rateLimitSettings.concurrency > 0 && runtime.currentConcurrent >= rateLimitSettings.concurrency) {
-    markBlocked(runtime, "concurrency_limit_exceeded", now);
+  const rejectLimit = (blockedReason, error, code, message) => {
+    markBlocked(runtime, blockedReason, now);
     recordRuntimeBlocked(config, {
       occurredAt: toIsoString(now),
       requestId: String(requestInfo.requestId || ""),
@@ -569,72 +569,25 @@ export async function acquireRequestGovernance(config, consumer, model, now = Da
       modelId: model?.id || "",
       routeKey: String(requestInfo.routeKey || ""),
       backendRouteKey: String(requestInfo.backendRouteKey || ""),
-      blockedReason: "concurrency_limit_exceeded"
+      blockedReason
     });
-    return {
-      ok: false,
-      status: 429,
-      error: "ConcurrencyLimitExceeded",
-      code: "KEY_CONCURRENCY_LIMIT_EXCEEDED",
-      message: `API key ${consumer.keyId} exceeded concurrency limit ${rateLimitSettings.concurrency}`
-    };
+    return { ok: false, status: 429, error, code, message };
+  };
+  if (rateLimitSettings.concurrency > 0 && runtime.currentConcurrent >= rateLimitSettings.concurrency) {
+    return rejectLimit("concurrency_limit_exceeded", "ConcurrencyLimitExceeded", "KEY_CONCURRENCY_LIMIT_EXCEEDED",
+      `API key ${consumer.keyId} exceeded concurrency limit ${rateLimitSettings.concurrency}`);
   }
   if (rateLimitSettings.rpm > 0 && runtime.rateWindow.requests >= rateLimitSettings.rpm) {
-    markBlocked(runtime, "rpm_limit_exceeded", now);
-    recordRuntimeBlocked(config, {
-      occurredAt: toIsoString(now),
-      requestId: String(requestInfo.requestId || ""),
-      keyId: consumer.keyId,
-      modelId: model?.id || "",
-      routeKey: String(requestInfo.routeKey || ""),
-      backendRouteKey: String(requestInfo.backendRouteKey || ""),
-      blockedReason: "rpm_limit_exceeded"
-    });
-    return {
-      ok: false,
-      status: 429,
-      error: "RequestRateLimitExceeded",
-      code: "KEY_RPM_LIMIT_EXCEEDED",
-      message: `API key ${consumer.keyId} exceeded ${rateLimitSettings.rpm} requests per ${rateLimitSettings.windowSeconds}s window`
-    };
+    return rejectLimit("rpm_limit_exceeded", "RequestRateLimitExceeded", "KEY_RPM_LIMIT_EXCEEDED",
+      `API key ${consumer.keyId} exceeded ${rateLimitSettings.rpm} requests per ${rateLimitSettings.windowSeconds}s window`);
   }
   if (rateLimitSettings.tpm > 0 && runtime.rateWindow.totalTokens >= rateLimitSettings.tpm) {
-    markBlocked(runtime, "tpm_limit_exceeded", now);
-    recordRuntimeBlocked(config, {
-      occurredAt: toIsoString(now),
-      requestId: String(requestInfo.requestId || ""),
-      keyId: consumer.keyId,
-      modelId: model?.id || "",
-      routeKey: String(requestInfo.routeKey || ""),
-      backendRouteKey: String(requestInfo.backendRouteKey || ""),
-      blockedReason: "tpm_limit_exceeded"
-    });
-    return {
-      ok: false,
-      status: 429,
-      error: "TokenRateLimitExceeded",
-      code: "KEY_TPM_LIMIT_EXCEEDED",
-      message: `API key ${consumer.keyId} exceeded ${rateLimitSettings.tpm} tokens per ${rateLimitSettings.windowSeconds}s window`
-    };
+    return rejectLimit("tpm_limit_exceeded", "TokenRateLimitExceeded", "KEY_TPM_LIMIT_EXCEEDED",
+      `API key ${consumer.keyId} exceeded ${rateLimitSettings.tpm} tokens per ${rateLimitSettings.windowSeconds}s window`);
   }
   if (budgetSettings.enabled && budgetSettings.limitAmount > 0 && budgetSettings.hardLimitAction === "block" && runtime.budgetWindow.spentAmount >= budgetSettings.limitAmount) {
-    markBlocked(runtime, "budget_limit_exceeded", now);
-    recordRuntimeBlocked(config, {
-      occurredAt: toIsoString(now),
-      requestId: String(requestInfo.requestId || ""),
-      keyId: consumer.keyId,
-      modelId: model?.id || "",
-      routeKey: String(requestInfo.routeKey || ""),
-      backendRouteKey: String(requestInfo.backendRouteKey || ""),
-      blockedReason: "budget_limit_exceeded"
-    });
-    return {
-      ok: false,
-      status: 429,
-      error: "BudgetExceeded",
-      code: "KEY_BUDGET_EXCEEDED",
-      message: `API key ${consumer.keyId} exceeded budget ${budgetSettings.limitAmount} ${budgetSettings.currency} for ${budgetSettings.windowType} window`
-    };
+    return rejectLimit("budget_limit_exceeded", "BudgetExceeded", "KEY_BUDGET_EXCEEDED",
+      `API key ${consumer.keyId} exceeded budget ${budgetSettings.limitAmount} ${budgetSettings.currency} for ${budgetSettings.windowType} window`);
   }
 
   runtime.currentConcurrent += 1;
@@ -770,6 +723,21 @@ export function recordGovernanceUsage(config, consumer, model, usage, now = Date
   return usageCost;
 }
 
+function snapshotKeyRuntime(runtime) {
+  return {
+    known: Boolean(runtime.hydratedAt),
+    currentConcurrent: runtime.currentConcurrent,
+    totalRequests: runtime.totalRequests,
+    totalErrors: runtime.totalErrors,
+    totalBlockedRequests: runtime.totalBlockedRequests,
+    lastSeenAt: runtime.lastSeenAt,
+    lastBlockedAt: runtime.lastBlockedAt,
+    lastBlockedReason: runtime.lastBlockedReason,
+    rateWindow: { ...runtime.rateWindow },
+    budgetWindow: { ...runtime.budgetWindow }
+  };
+}
+
 export async function getGovernanceSnapshot(config, { readOnly = false } = {}) {
   const now = Date.now();
   const configuredKeys = Array.isArray(config?.apiKeys) ? config.apiKeys : [];
@@ -855,18 +823,7 @@ export async function getGovernanceSnapshot(config, { readOnly = false } = {}) {
       allowedModels: normalizeStringArray(apiKey?.allowedModels),
       rateLimit,
       budget,
-      runtime: {
-        known: Boolean(runtime.hydratedAt),
-        currentConcurrent: runtime.currentConcurrent,
-        totalRequests: runtime.totalRequests,
-        totalErrors: runtime.totalErrors,
-        totalBlockedRequests: runtime.totalBlockedRequests,
-        lastSeenAt: runtime.lastSeenAt,
-        lastBlockedAt: runtime.lastBlockedAt,
-        lastBlockedReason: runtime.lastBlockedReason,
-        rateWindow: { ...runtime.rateWindow },
-        budgetWindow: { ...runtime.budgetWindow }
-      }
+      runtime: snapshotKeyRuntime(runtime)
     });
   }
 
@@ -880,18 +837,7 @@ export async function getGovernanceSnapshot(config, { readOnly = false } = {}) {
       allowedModels: [],
       rateLimit: { windowSeconds: 60, rpm: 0, tpm: 0, concurrency: 0 },
       budget: { enabled: false, limitAmount: 0, currency: config?.access?.budgets?.defaultCurrency || "USD", windowType: "monthly", softLimitRatio: 0.8, hardLimitAction: "block" },
-      runtime: {
-        known: Boolean(runtime.hydratedAt),
-        currentConcurrent: runtime.currentConcurrent,
-        totalRequests: runtime.totalRequests,
-        totalErrors: runtime.totalErrors,
-        totalBlockedRequests: runtime.totalBlockedRequests,
-        lastSeenAt: runtime.lastSeenAt,
-        lastBlockedAt: runtime.lastBlockedAt,
-        lastBlockedReason: runtime.lastBlockedReason,
-        rateWindow: { ...runtime.rateWindow },
-        budgetWindow: { ...runtime.budgetWindow }
-      }
+      runtime: snapshotKeyRuntime(runtime)
     });
   }
 

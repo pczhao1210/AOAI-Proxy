@@ -21,9 +21,8 @@ function addCacheWrite(bucket, value) {
   bucket.cacheWrite = summarizeCacheWrite(next);
 }
 
-const stats = {
-  startedAt: new Date().toISOString(),
-  totals: {
+function createStatsBucket() {
+  return {
     requests: 0,
     errors: 0,
     promptTokens: 0,
@@ -38,7 +37,12 @@ const stats = {
     actualModelCostCurrency: "USD",
     estimatedCostAmount: 0,
     estimatedCostCurrency: "USD"
-  },
+  };
+}
+
+const stats = {
+  startedAt: new Date().toISOString(),
+  totals: createStatsBucket(),
   perModel: {},
   perKey: {}
 };
@@ -88,24 +92,7 @@ function normalizeActualModelName(model) {
 
 function getModelStats(model, models = stats.perModel) {
   if (!models[model]) {
-    models[model] = {
-      requests: 0,
-      errors: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      cachedTokens: 0,
-      cacheWrite: summarizeCacheWrite(),
-      textUnknownCostRequests: 0,
-      modelRouterCostAmount: 0,
-      modelRouterCostCurrency: "USD",
-      actualModelCostAmount: 0,
-      actualModelCostCurrency: "USD",
-      estimatedCostAmount: 0,
-      estimatedCostCurrency: "USD",
-      actualModels: {},
-      billingTiers: []
-    };
+    models[model] = { ...createStatsBucket(), actualModels: {}, billingTiers: [] };
   }
   return models[model];
 }
@@ -117,47 +104,11 @@ function modelBuckets(model) {
 function getActualModelStats(modelStats, actualModel) {
   const actualModelId = normalizeActualModelName(actualModel);
   if (!actualModelId) return null;
-  if (!modelStats.actualModels[actualModelId]) {
-    modelStats.actualModels[actualModelId] = {
-      requests: 0,
-      errors: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      cachedTokens: 0,
-      cacheWrite: summarizeCacheWrite(),
-      textUnknownCostRequests: 0,
-      modelRouterCostAmount: 0,
-      modelRouterCostCurrency: "USD",
-      actualModelCostAmount: 0,
-      actualModelCostCurrency: "USD",
-      estimatedCostAmount: 0,
-      estimatedCostCurrency: "USD"
-    };
-  }
-  return modelStats.actualModels[actualModelId];
+  return modelStats.actualModels[actualModelId] ||= createStatsBucket();
 }
 
 function getKeyStats(keyId) {
-  if (!stats.perKey[keyId]) {
-    stats.perKey[keyId] = {
-      requests: 0,
-      errors: 0,
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      cachedTokens: 0,
-      cacheWrite: summarizeCacheWrite(),
-      textUnknownCostRequests: 0,
-      modelRouterCostAmount: 0,
-      modelRouterCostCurrency: "USD",
-      actualModelCostAmount: 0,
-      actualModelCostCurrency: "USD",
-      estimatedCostAmount: 0,
-      estimatedCostCurrency: "USD"
-    };
-  }
-  return stats.perKey[keyId];
+  return stats.perKey[keyId] ||= createStatsBucket();
 }
 
 function resolveKeyId(context) {
@@ -212,8 +163,7 @@ export function recordUsage(model, usage, context = {}) {
     const key = billingTierGroupKey(identity);
     let tier = modelStats.billingTiers.find(row => billingTierGroupKey(row) === key);
     if (!tier) {
-      const { actualModels, billingTiers, ...empty } = getModelStats(model, {});
-      tier = { ...empty, ...identity };
+      tier = { ...createStatsBucket(), ...identity };
       modelStats.billingTiers.push(tier);
     } else {
       tier.tier = mergeBillingTierIntervals(tier.tier, identity.tier);

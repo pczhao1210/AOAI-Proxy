@@ -13,7 +13,6 @@ import {
   isPublicRouteEnabled,
   reconcileBackendRouteKey,
   resolveRoutePlan,
-  resolveUpstreamBaseUrl,
   hasUsableUpstreamBaseUrl
 } from "./proxy/routing.js";
 import {
@@ -35,20 +34,9 @@ import {
   validateImageGenerationPolicy
 } from "./proxy/request-policy.js";
 import {
-  chatToMessagesRequest,
-  chatToResponsesRequest,
-  mapChatCompletionJsonToMessages,
-  responsesToChatRequest,
-  responsesToMessagesRequest,
-  sanitizeChatToolTranscript,
-  mapMessagesJsonToChatCompletion,
-  mapMessagesJsonToResponses,
-  mapResponsesJsonToChatCompletion,
-  mapResponsesJsonToMessages,
-  mapChatCompletionJsonToResponses,
+  getProtocolShim,
   getProtocolShimCompatibilityIssue,
-  messagesToChatRequest,
-  messagesToResponsesRequest,
+  sanitizeChatToolTranscript,
   normalizeWebSearchToolType
 } from "./proxy/shim.js";
 import {
@@ -68,7 +56,6 @@ import {
 import {
   setSseResponseHeaders,
   writeSseError,
-  writeSseDoneFrame,
   streamPassthrough,
   streamShim
 } from "./proxy/stream.js";
@@ -755,20 +742,19 @@ export async function proxyRequest({
     });
     return;
   }
-  const needsProtocolShim =
-    routeKey !== backendRouteKey
-    && TEXT_PROTOCOL_ROUTE_KEYS.has(routeKey)
-    && TEXT_PROTOCOL_ROUTE_KEYS.has(backendRouteKey);
+  const shim = getProtocolShim(routeKey, backendRouteKey);
+  const includeEncryptedContent = routeKey === "responses" && Array.isArray(body.include)
+    && body.include.includes("reasoning.encrypted_content");
   const accounting = inferenceBinding(config, model, modelDescriptor, deployment, routeKey, backendRouteKey);
   Object.assign(requestContext, accounting);
   log = log.child(accounting);
-  const nativeErrorPassthrough = !needsProtocolShim
+  const nativeErrorPassthrough = !shim
     && protocolRouteKey === backendRouteKey
     && (
       upstream?.errorPolicy?.nativePassthrough === true
       || routeProfile?.nativeErrorPassthrough === true
     );
-  const shimRequestIssue = needsProtocolShim
+  const shimRequestIssue = shim
     ? getProtocolShimCompatibilityIssue(body, {
       phase: "request",
       sourceProtocol: routeKey,
@@ -889,28 +875,10 @@ export async function proxyRequest({
 
   isStream = !isNativeUtilityRequest && getStreamFlag(body);
 
-  let nextBody;
-  if (routeKey === "chat/completions" && backendRouteKey === "responses") {
-    nextBody = chatToResponsesRequest(body, deployment, modelDescriptor);
-  } else if (routeKey === "responses" && backendRouteKey === "chat/completions") {
-    nextBody = responsesToChatRequest(body, deployment, modelDescriptor);
-  } else if (routeKey === "chat/completions" && backendRouteKey === "messages") {
-    nextBody = chatToMessagesRequest(body, deployment, modelDescriptor);
-  } else if (routeKey === "responses" && backendRouteKey === "messages") {
-    nextBody = responsesToMessagesRequest(body, deployment, modelDescriptor);
-  } else if (routeKey === "messages" && backendRouteKey === "chat/completions") {
-    nextBody = messagesToChatRequest(body, deployment, modelDescriptor);
-  } else if (routeKey === "messages" && backendRouteKey === "responses") {
-    nextBody = messagesToResponsesRequest(body, deployment, modelDescriptor);
-  } else {
-    nextBody = body.model === deployment
-      ? body
-      : {
-        ...body,
-        model: deployment
-      };
-  }
-  if (isStream && needsProtocolShim) nextBody.stream = true;
+  let nextBody = shim
+    ? shim.request(body, deployment, modelDescriptor)
+    : body.model === deployment ? body : { ...body, model: deployment };
+  if (isStream && shim) nextBody.stream = true;
 
   nextBody = prepareImageGenerationRequest({
     body: nextBody,
@@ -956,63 +924,12 @@ export async function proxyRequest({
       }
     }
     sanitizeToolControlsWithoutTools(nextBody);
-    const unsupportedWebSearch = sanitizeWebSearchRequest(nextBody, {
-      backendRouteKey,
-      upstream,
-      model
-    });
-    if (unsupportedWebSearch) {
-      log.error({
-        source: "proxy",
-        requestId,
-        ...requestNetworkContext,
-        modelId,
-        routeKey,
-        backendRouteKey,
-        status: 400,
-        event: "proxy.request_rejected",
-        errorCode: "UNSUPPORTED_PARAMETER",
-        param: unsupportedWebSearch.param,
-        failureReason: unsupportedWebSearch.message
-      }, unsupportedWebSearch.message);
-      sendProxyError(400, {
-        code: "UNSUPPORTED_PARAMETER",
-        exposedCode: "UnsupportedParameter",
-        message: unsupportedWebSearch.message,
-        param: unsupportedWebSearch.param
-      });
-      return;
-    }
-    const unsupportedRequest = sanitizeModernModelRequest(nextBody, {
+    if (backendRouteKey === "responses") normalizeWebSearchRequest(nextBody);
+    normalizeModernModelRequest(nextBody, {
       backendRouteKey,
       descriptor: modelDescriptor,
       originalChatBody: routeKey === "chat/completions" && backendRouteKey === "chat/completions" ? rawBody : undefined
-    }) || sanitizeWebSearchRequest(nextBody, {
-      backendRouteKey,
-      model
     });
-    if (unsupportedRequest) {
-      log.error({
-        source: "proxy",
-        requestId,
-        ...requestNetworkContext,
-        modelId,
-        routeKey,
-        backendRouteKey,
-        status: 400,
-        event: "proxy.request_rejected",
-        errorCode: "UNSUPPORTED_PARAMETER",
-        param: unsupportedRequest.param,
-        failureReason: unsupportedRequest.message
-      }, unsupportedRequest.message);
-      sendProxyError(400, {
-        code: "UNSUPPORTED_PARAMETER",
-        exposedCode: "UnsupportedParameter",
-        message: unsupportedRequest.message,
-        param: unsupportedRequest.param
-      });
-      return;
-    }
     const configuredPolicyRejection = applyConfiguredRequestPolicy(nextBody, {
       config,
       routeKey: protocolRouteKey,
@@ -1493,8 +1410,7 @@ export async function proxyRequest({
             modelId,
             routeKey,
             backendRouteKey,
-            includeReasoningEncryptedContent: Array.isArray(body.include)
-              && body.include.includes("reasoning.encrypted_content"),
+            includeReasoningEncryptedContent: includeEncryptedContent,
             attempt,
             status: classified.status || 502,
             event: "proxy.stream_fetch_failed",
@@ -1633,46 +1549,30 @@ export async function proxyRequest({
 
         let nextResponsesSequence = 0;
         const onResponsesSequence = (sequenceNumber) => { nextResponsesSequence = sequenceNumber; };
-        const streamResult = !needsProtocolShim
+        const streamOptions = {
+          upstreamResponse, reply, modelId, backendRouteKey, policy,
+          onFirstChunk: () => {
+            markTiming(timing, "firstChunkAt");
+            startStreamingResponse();
+          },
+          onUsage: recordProxyUsage,
+          onModel: noteResolvedUpstreamModel,
+          onContent: streamContentCollector.append,
+          onResponsesSequence
+        };
+        const streamResult = !shim
           ? await streamPassthrough({
-            upstreamResponse,
-            reply,
-            modelId,
-            backendRouteKey,
+            ...streamOptions,
             forwardProviderErrors: nativeErrorPassthrough,
-            awaitSafetyErrorDone: new URL(targetUrl).pathname.replace(/\/+$/, "").endsWith("/mai/v1/chat/completions"),
-            policy,
-            onFirstChunk: () => {
-              markTiming(timing, "firstChunkAt");
-              startStreamingResponse();
-            },
-            onUsage: recordProxyUsage,
-            onModel: noteResolvedUpstreamModel,
-            onContent: streamContentCollector.append,
-            onResponsesSequence
+            awaitSafetyErrorDone: new URL(targetUrl).pathname.replace(/\/+$/, "").endsWith("/mai/v1/chat/completions")
           })
           : await streamShim({
-            upstreamResponse,
-            reply,
-            modelId,
+            ...streamOptions,
             routeKey,
-            backendRouteKey,
-            includeReasoningEncryptedContent: routeKey === "responses"
-              && Array.isArray(body.include)
-              && body.include.includes("reasoning.encrypted_content"),
+            includeReasoningEncryptedContent: includeEncryptedContent,
             includeChatStreamUsage: routeKey === "chat/completions"
               && body?.stream_options?.include_usage === true,
             rejectLossyResponses: shimPolicy.rejectLossyResponses !== false,
-            model,
-            policy,
-            onFirstChunk: () => {
-              markTiming(timing, "firstChunkAt");
-              startStreamingResponse();
-            },
-            onUsage: recordProxyUsage,
-            onModel: noteResolvedUpstreamModel,
-            onContent: streamContentCollector.append,
-            onResponsesSequence,
             onCompatibilityIssue: (issue) => {
               log.warn({
                 source: "proxy",
@@ -2110,7 +2010,7 @@ export async function proxyRequest({
       return;
     }
 
-    const shimResponseIssue = needsProtocolShim
+    const shimResponseIssue = shim
       ? getProtocolShimCompatibilityIssue(payload, {
         phase: "response",
         sourceProtocol: backendRouteKey,
@@ -2232,100 +2132,20 @@ export async function proxyRequest({
       return;
     }
 
-    if (needsProtocolShim) {
-      if (routeKey === "chat/completions" && backendRouteKey === "responses") {
-        const mapped = mapResponsesJsonToChatCompletion(payload, modelId);
-        reply.code(200).send(mapped);
-        deferPostResponse(() => {
-          noteResolvedUpstreamModel(payload?.model || mapped?.model);
-          if (payload?.usage) recordProxyUsage(payload.usage, payload?.model || mapped?.model);
-          emitRequestCompleted({ responsePayload: mapped, status: 200, attempt: fetchResult.attempt });
-        });
-        finishTiming({
-          status: 200,
-          outcome: "success",
-          source: "proxy"
-        });
-        return;
-      }
-      if (routeKey === "responses" && backendRouteKey === "chat/completions") {
-        const mapped = mapChatCompletionJsonToResponses(payload, modelId);
-        reply.code(200).send(mapped);
-        deferPostResponse(() => {
-          noteResolvedUpstreamModel(payload?.model || mapped?.model);
-          if (payload?.usage) recordProxyUsage(payload.usage, payload?.model || mapped?.model);
-          emitRequestCompleted({ responsePayload: mapped, status: 200, attempt: fetchResult.attempt });
-        });
-        finishTiming({
-          status: 200,
-          outcome: "success",
-          source: "proxy"
-        });
-        return;
-      }
-      if (routeKey === "chat/completions" && backendRouteKey === "messages") {
-        const mapped = mapMessagesJsonToChatCompletion(payload, modelId);
-        reply.code(200).send(mapped);
-        deferPostResponse(() => {
-          noteResolvedUpstreamModel(payload?.model || mapped?.model);
-          if (payload?.usage) recordProxyUsage(payload.usage, payload?.model || mapped?.model);
-          emitRequestCompleted({ responsePayload: mapped, status: 200, attempt: fetchResult.attempt });
-        });
-        finishTiming({ status: 200, outcome: "success", source: "proxy" });
-        return;
-      }
-      if (routeKey === "responses" && backendRouteKey === "messages") {
-        const mapped = mapMessagesJsonToResponses(payload, modelId, {
-          includeEncryptedContent: Array.isArray(body.include)
-            && body.include.includes("reasoning.encrypted_content")
-        });
-        reply.code(200).send(mapped);
-        deferPostResponse(() => {
-          noteResolvedUpstreamModel(payload?.model || mapped?.model);
-          if (payload?.usage) recordProxyUsage(payload.usage, payload?.model || mapped?.model);
-          emitRequestCompleted({ responsePayload: mapped, status: 200, attempt: fetchResult.attempt });
-        });
-        finishTiming({ status: 200, outcome: "success", source: "proxy" });
-        return;
-      }
-      if (routeKey === "messages" && backendRouteKey === "chat/completions") {
-        const mapped = mapChatCompletionJsonToMessages(payload, modelId);
-        reply.code(200).send(mapped);
-        deferPostResponse(() => {
-          noteResolvedUpstreamModel(payload?.model || mapped?.model);
-          if (payload?.usage) recordProxyUsage(payload.usage, payload?.model || mapped?.model);
-          emitRequestCompleted({ responsePayload: mapped, status: 200, attempt: fetchResult.attempt });
-        });
-        finishTiming({ status: 200, outcome: "success", source: "proxy" });
-        return;
-      }
-      if (routeKey === "messages" && backendRouteKey === "responses") {
-        const mapped = mapResponsesJsonToMessages(payload, modelId);
-        reply.code(200).send(mapped);
-        deferPostResponse(() => {
-          noteResolvedUpstreamModel(payload?.model || mapped?.model);
-          if (payload?.usage) recordProxyUsage(payload.usage, payload?.model || mapped?.model);
-          emitRequestCompleted({ responsePayload: mapped, status: 200, attempt: fetchResult.attempt });
-        });
-        finishTiming({ status: 200, outcome: "success", source: "proxy" });
-        return;
-      }
-    }
-
-    const downstreamPayload = restorePublicResponseModel(payload, modelId);
-    reply.code(upstreamResponse.status).send(downstreamPayload);
+    const downstreamPayload = shim
+      ? shim.response(payload, modelId, { includeEncryptedContent })
+      : restorePublicResponseModel(payload, modelId);
+    const status = shim ? 200 : upstreamResponse.status;
+    reply.code(status).send(downstreamPayload);
     deferPostResponse(() => {
-      noteResolvedUpstreamModel(payload?.model);
+      const reportedModel = payload?.model || (shim ? downstreamPayload.model : "");
+      noteResolvedUpstreamModel(reportedModel);
       if (payload?.usage) {
-        recordProxyUsage(payload.usage, payload?.model || (isResponsesCompact ? deployment : ""));
+        recordProxyUsage(payload.usage, reportedModel || (isResponsesCompact ? deployment : ""));
       }
-      emitRequestCompleted({ responsePayload: downstreamPayload, status: upstreamResponse.status, attempt: fetchResult.attempt });
+      emitRequestCompleted({ responsePayload: downstreamPayload, status, attempt: fetchResult.attempt });
     });
-    finishTiming({
-      status: upstreamResponse.status,
-      outcome: "success",
-      source: "proxy"
-    });
+    finishTiming({ status, outcome: "success", source: "proxy" });
   } finally {
     req.raw?.removeListener?.("aborted", abortUpstream);
     reply.raw?.removeListener?.("close", abortUpstream);
@@ -2475,22 +2295,7 @@ function normalizeWebSearchRequest(body) {
   }
 }
 
-function sanitizeWebSearchRequest(body, { backendRouteKey }) {
-  if (!body || typeof body !== "object") {
-    return null;
-  }
-
-  if (backendRouteKey === "responses" && findWebSearchParam(body)) {
-    normalizeWebSearchRequest(body);
-  }
-  return null;
-}
-
-function sanitizeModernModelRequest(body, { backendRouteKey, descriptor, originalChatBody }) {
-  if (!body || typeof body !== "object") {
-    return null;
-  }
-
+function normalizeModernModelRequest(body, { backendRouteKey, descriptor, originalChatBody }) {
   if (body.service_tier == null && body.serviceTier != null) {
     body.service_tier = body.serviceTier;
   }
@@ -2511,6 +2316,4 @@ function sanitizeModernModelRequest(body, { backendRouteKey, descriptor, origina
   if (backendRouteKey === "responses" && body.reasoning && typeof body.reasoning === "object" && body.reasoning.effort != null) {
     body.reasoning.effort = normalizeModernReasoningEffort(body.reasoning.effort);
   }
-
-  return null;
 }

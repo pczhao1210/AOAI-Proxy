@@ -538,10 +538,6 @@ export async function writeSseError(replyRaw, errorBody, routeKey = "chat/comple
   await writeSseDone(replyRaw);
 }
 
-export async function writeSseDoneFrame(replyRaw) {
-  await writeSseDone(replyRaw);
-}
-
 export async function streamPassthrough({
   upstreamResponse,
   reply,
@@ -802,7 +798,6 @@ export async function streamShim({
   includeReasoningEncryptedContent = false,
   includeChatStreamUsage = false,
   rejectLossyResponses = true,
-  model,
   policy,
   onFirstChunk,
   onUsage,

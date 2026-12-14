@@ -3,6 +3,26 @@ import { getDefaultProtocolProfile, getDescriptorProtocolProfile } from "../mode
 import { projectOpenAIUsage } from "../usage.js";
 
 const SHIM_PROTOCOLS = new Set(["chat/completions", "responses", "messages"]);
+const PROTOCOL_SHIMS = {
+  "chat/completions": {
+    responses: { request: chatToResponsesRequest, response: mapResponsesJsonToChatCompletion },
+    messages: { request: chatToMessagesRequest, response: mapMessagesJsonToChatCompletion }
+  },
+  responses: {
+    "chat/completions": { request: responsesToChatRequest, response: mapChatCompletionJsonToResponses },
+    messages: { request: responsesToMessagesRequest, response: mapMessagesJsonToResponses }
+  },
+  messages: {
+    "chat/completions": { request: messagesToChatRequest, response: mapChatCompletionJsonToMessages },
+    responses: { request: messagesToResponsesRequest, response: mapResponsesJsonToMessages }
+  }
+};
+
+export function getProtocolShim(client, backend) {
+  if (client === backend || !SHIM_PROTOCOLS.has(client) || !SHIM_PROTOCOLS.has(backend)) return null;
+  return PROTOCOL_SHIMS[client][backend];
+}
+
 const TEXT_CONTENT_TYPES = new Set(["text", "input_text", "output_text"]);
 const IMAGE_CONTENT_TYPES = new Set(["image", "image_url", "input_image"]);
 const RESPONSES_TOOL_SEARCH_ITEM_TYPES = new Set(["tool_search_call", "tool_search_output"]);
@@ -1146,13 +1166,7 @@ export function getProtocolShimCompatibilityIssue(payload, {
   sourceProtocol,
   targetProtocol
 } = {}) {
-  if (
-    sourceProtocol === targetProtocol
-    || !SHIM_PROTOCOLS.has(sourceProtocol)
-    || !SHIM_PROTOCOLS.has(targetProtocol)
-  ) {
-    return null;
-  }
+  if (!getProtocolShim(sourceProtocol, targetProtocol)) return null;
   const context = { phase, sourceProtocol, targetProtocol };
   if (phase === "response") {
     const invalid = validateFinalResult(payload, context);
@@ -1171,9 +1185,7 @@ export function getProtocolShimStreamCompatibilityIssue(event, {
   if (
     !event
     || typeof event !== "object"
-    || sourceProtocol === targetProtocol
-    || !SHIM_PROTOCOLS.has(sourceProtocol)
-    || !SHIM_PROTOCOLS.has(targetProtocol)
+    || !getProtocolShim(sourceProtocol, targetProtocol)
   ) {
     return null;
   }

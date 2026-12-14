@@ -1,22 +1,41 @@
 import { computeConfigDiff, buildConfigDiffPreview } from "../utils.js";
 
+function bindingLabel(channels, model) {
+  if (!model) return "—";
+  const ref = model.selectedBinding;
+  if (!ref) return `${model.upstream} / ${model.targetModel || model.id}`;
+  const name = channels.get(ref.channelId) || ref.channelId;
+  return `${name} [${ref.channelId}] / ${ref.sourceModelId}`;
+}
+
 export default function ReviewChanges({ before, after, t }) {
   const groups = [["upstreams", "channels", "name"], ["models", "models", "id"], ["apiKeys", "keys", "id"]];
   const settingsBefore = { ...before };
   const settingsAfter = { ...after };
+  const beforeChannels = new Map((before.upstreams || []).map(up => [up.channelId, up.name]));
+  const afterChannels = new Map((after.upstreams || []).map(up => [up.channelId, up.name]));
+  const bindingChanges = [];
   const reviews = groups.map(([collection, label, identity]) => {
     delete settingsBefore[collection]; delete settingsAfter[collection];
-    const ids = [...new Set([...(before[collection] || []), ...(after[collection] || [])].map(item => item[identity]))];
+    const previous = new Map((before[collection] || []).map(item => [item[identity], item]));
+    const current = new Map((after[collection] || []).map(item => [item[identity], item]));
+    const ids = [...new Set([...previous.keys(), ...current.keys()])];
     return {
       label,
-      entities: ids.map(id => ({
-        id,
-        diff: computeConfigDiff(before[collection]?.find(item => item[identity] === id), after[collection]?.find(item => item[identity] === id))
-      }))
+      entities: ids.map(id => {
+        const from = previous.get(id);
+        const to = current.get(id);
+        if (collection === "models" && (from?.selectedBinding || to?.selectedBinding)) {
+          const oldLabel = bindingLabel(beforeChannels, from);
+          const newLabel = bindingLabel(afterChannels, to);
+          if (oldLabel !== newLabel) bindingChanges.push(<p key={id}><strong>{id}</strong>: {oldLabel} → {newLabel}</p>);
+        }
+        return { id, diff: computeConfigDiff(from, to) };
+      })
     };
   });
   reviews.push({ label: "settings", entities: [{ id: "", diff: computeConfigDiff(settingsBefore, settingsAfter) }] });
-  return <div className="review-groups">
+  return <><div className="review-groups">
     {reviews.map(({ label, entities }) => {
       const changed = entities.filter(({ diff }) => Object.values(diff).some(paths => paths.length));
       if (!changed.length) return null;
@@ -28,5 +47,5 @@ export default function ReviewChanges({ before, after, t }) {
         </details>)}
       </section>;
     })}
-  </div>;
+  </div>{bindingChanges}</>;
 }

@@ -1,6 +1,7 @@
 import { findPricingDefinitionForModel } from "../pricing-library.js";
 import { getDescriptorRouteTargets } from "../model-catalog.js";
 import { prefersAnthropicMessages } from "../model-card.js";
+import { normalizeRouteProfileKey } from "./request-policy.js";
 
 const upstreamIndexCache = new WeakMap();
 const modelIndexCache = new WeakMap();
@@ -86,11 +87,7 @@ export function normalizeBackendRouteKey(routeKey) {
 }
 
 export function isPublicRouteEnabled(config, routeKey) {
-  const profileKey = routeKey === "chat/completions"
-    ? "chatCompletions"
-    : routeKey === "images/generations"
-      ? "imageGenerations"
-      : routeKey;
+  const profileKey = normalizeRouteProfileKey(routeKey);
   if (config?.routing?.routeProfiles?.[profileKey]?.enabled === false) return false;
   return routeKey !== "images/generations" || config?.media?.generation?.enabled !== false;
 }

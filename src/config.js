@@ -854,13 +854,6 @@ function collectCapabilitiesForUpstream(models, upstreamName, channelId) {
   return [...unique];
 }
 
-function normalizeRouteProfileKey(routeKey) {
-  if (routeKey === "chat/completions") return "chatCompletions";
-  if (routeKey === "responses") return "responses";
-  if (routeKey === "images/generations") return "imageGenerations";
-  return routeKey;
-}
-
 function migrateLegacyGpt56Routes(models, sourceVersion) {
   if (sourceVersion >= CURRENT_CONFIG_VERSION) return;
   for (const model of Array.isArray(models) ? models : []) {

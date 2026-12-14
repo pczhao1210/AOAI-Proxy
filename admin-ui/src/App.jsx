@@ -62,11 +62,11 @@ import {
   getLogMessage,
   getLocalizedLogSourceLabel,
   getValueByPath,
-  inspectConfigStructure,
   pickCompressionPreset,
   prepareProxyPayload,
   REDACTED_SECRET_VALUE,
   runtimeTokenHelp,
+  summarizeConfigDiff,
   supportsPricingTemplate,
   setValueByPath,
   upsertPricingCatalogEntry
@@ -131,14 +131,6 @@ function normalizeDatabaseConfigForm(value = {}) {
   };
 }
 
-function bindingLabel(config, model) {
-  if (!model) return "—";
-  const ref = model.selectedBinding;
-  if (!ref) return `${model.upstream} / ${model.targetModel || model.id}`;
-  const name = config.upstreams?.find(up => up.channelId === ref.channelId)?.name || ref.channelId;
-  return `${name} [${ref.channelId}] / ${ref.sourceModelId}`;
-}
-
 export default function App() {
   return <BrowserRouter basename={getAdminBasePath()}><ConfigDraftProvider>
     <Routes><Route path="/" element={<Navigate to="/overview" replace />} />
@@ -149,7 +141,8 @@ export default function App() {
 
 function AdminConsole() {
   const { t } = useI18n();
-  const { config, setConfig, lastLoadedText, setLastLoadedText, loadedConfig, updateConfig, updateField, entityDrafts, setEntityDrafts } = useConfigDraft();
+  const { config, setConfig, lastLoadedText, setLastLoadedText, loadedConfig, diff: configDiff,
+    updateConfig, updateField, entityDrafts, setEntityDrafts } = useConfigDraft();
   const location = useLocation();
   const navigate = useNavigate();
   const page = resolvePage(location.pathname);
@@ -229,7 +222,8 @@ function AdminConsole() {
   const harnessEligibilityContextRef = useRef(null);
   const modelStatsResetRef = useRef(null);
 
-  const dirty = useMemo(() => pendingConfigJson || !!pendingMappingJson || JSON.stringify(config ?? {}, null, 2) !== lastLoadedText, [config, lastLoadedText, pendingMappingJson, pendingConfigJson]);
+  const configText = useMemo(() => JSON.stringify(config ?? {}, null, 2), [config]);
+  const dirty = pendingConfigJson || !!pendingMappingJson || configText !== lastLoadedText;
   const hasEntityDrafts = Object.keys(entityDrafts).length > 0;
   const {
     configConflict, lastApplication, applyingStage, saving, setSaving, showSaveModal, setShowSaveModal,
@@ -340,12 +334,19 @@ function AdminConsole() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [dirty, hasEntityDrafts]);
 
-  const configIssues = useMemo(() => inspectConfigStructure(config || {}), [config]);
-  const configDiff = useMemo(() => computeConfigDiff(loadedConfig, config || {}), [loadedConfig, config]);
-  const configDiffCount = useMemo(
-    () => (configDiff.added.length + configDiff.removed.length + configDiff.changed.length),
-    [configDiff]
-  );
+  const configDiffCount = summarizeConfigDiff(configDiff);
+  const changedGroups = useMemo(() => {
+    const groups = new Set();
+    for (const paths of Object.values(configDiff)) {
+      for (const path of paths) {
+        groups.add("config");
+        if (path === "apiKeys" || path.startsWith("apiKeys[")) groups.add("keys");
+        if (path === "upstreams" || path.startsWith("upstreams[")) groups.add("channels");
+        if (path === "models" || path.startsWith("models[")) groups.add("models").add("clients");
+      }
+    }
+    return groups;
+  }, [configDiff]);
   const configDiffPreview = useMemo(() => buildConfigDiffPreview(configDiff, t), [configDiff, t]);
 
   async function loadCaddyStatusAction() {
@@ -613,8 +614,8 @@ function AdminConsole() {
 
   useEffect(() => {
     if (!config || pendingConfigJson) return;
-    setAdvancedJson(JSON.stringify(config, null, 2));
-  }, [config, pendingConfigJson]);
+    setAdvancedJson(configText);
+  }, [config, configText, pendingConfigJson]);
 
   useEffect(() => {
     if (!config) return;
@@ -1204,12 +1205,7 @@ function AdminConsole() {
     <AppShell page={page} runtime={runtime} dirty={dirty || hasEntityDrafts} application={application} entityDrafts={entityDrafts}
       onRefresh={() => loadSecondaryData(loadRequestRef.current, { notifyOnError: true })}
       onReload={() => handleReload("reload")}
-      changedGroups={new Set([
-        ...(JSON.stringify(config?.apiKeys) !== JSON.stringify(loadedConfig.apiKeys) ? ["keys"] : []),
-        ...(JSON.stringify(config?.upstreams) !== JSON.stringify(loadedConfig.upstreams) ? ["channels"] : []),
-        ...(JSON.stringify(config?.models) !== JSON.stringify(loadedConfig.models) ? ["models", "clients"] : []),
-        ...(configDiffCount ? ["config"] : [])
-      ])}
+      changedGroups={changedGroups}
       saveDock={(dirty || hasEntityDrafts || configCleanupRequired) && !(activeTab === "advanced" && pendingConfigJson) ? (
         <aside className="save-dock" role="status" aria-live="polite">
           <div className="save-dock-copy">
@@ -1271,12 +1267,6 @@ function AdminConsole() {
       >
         <p>{t("config.save.desc", "You are about to hit Save. Please review the configuration changes below:")}</p>
         {showSaveModal ? <Suspense fallback={<p>{t("common.loading")}</p>}><ReviewChanges before={loadedConfig} after={config || {}} t={t} /></Suspense> : null}
-        {showSaveModal && [...new Set([...(loadedConfig.models || []), ...(config.models || [])]
-          .filter(model => model.selectedBinding).map(model => model.id))].map(id => {
-          const before = bindingLabel(loadedConfig, loadedConfig.models?.find(model => model.id === id));
-          const after = bindingLabel(config, config.models?.find(model => model.id === id));
-          return before !== after && <p key={id}><strong>{id}</strong>: {before} → {after}</p>;
-        })}
         {configCleanupRequired ? (
           <div className="config-deprecations">
             <p>{t("config.flagCleanupSave", "Saving will persist the normalized flags and remove the deprecated fields listed below. Existing disabled states are retained.")}</p>

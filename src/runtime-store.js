@@ -1806,11 +1806,7 @@ function getDateTruncExpression(grain, columnName = "occurred_at") {
   return `date_trunc('${normalized}', ${columnName} AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`;
 }
 
-async function queryTotals(settings, pool = getRuntimeStorePool(settings)) {
-  const { schemaName, rollupsTableName } = getQualifiedTableNames(settings);
-  const result = await pool.query(`
-    SELECT
-      MIN(bucket_start) AS started_at,
+const ROLLUP_AGGREGATES_SQL = `
       COALESCE(SUM(requests), 0) AS requests,
       COALESCE(SUM(errors), 0) AS errors,
       COALESCE(SUM(blocked_count), 0) AS blocked_count,
@@ -1826,21 +1822,20 @@ async function queryTotals(settings, pool = getRuntimeStorePool(settings)) {
       COALESCE(SUM(estimated_cost_amount), 0) AS estimated_cost_amount,
       MAX(currency) FILTER (WHERE model_router_cost_amount > 0) AS model_router_cost_currency,
       MAX(currency) FILTER (WHERE actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE estimated_cost_amount > 0) AS estimated_cost_currency
+      MAX(currency) FILTER (WHERE estimated_cost_amount > 0) AS estimated_cost_currency`;
+
+async function queryTotals(settings, pool = getRuntimeStorePool(settings)) {
+  const { schemaName, rollupsTableName } = getQualifiedTableNames(settings);
+  const result = await pool.query(`
+    SELECT MIN(bucket_start) AS started_at, ${ROLLUP_AGGREGATES_SQL}
     FROM ${schemaName}.${rollupsTableName}
     WHERE grain = 'daily' AND scope_type = 'global' AND scope_key = $1 AND scope_subkey = $2
   `, [GLOBAL_SCOPE_KEY, GLOBAL_SCOPE_SUBKEY]);
   return result.rows[0] || null;
 }
 
-async function queryFilteredTotals(settings, filters, pool = getRuntimeStorePool(settings)) {
-  const { schemaName, eventsTableName } = getQualifiedTableNames(settings);
-  const filterParts = buildEventFilterParts(filters);
-  const whereSql = filterParts.clauses.length ? `WHERE ${filterParts.clauses.join(" AND ")}` : "";
-  const result = await pool.query(`
-    SELECT
-      MIN(occurred_at) FILTER (WHERE event_type = 'request') AS started_at,
-      COUNT(*) FILTER (WHERE event_type = 'request') AS requests,
+// Keep the request count at the call site: actual models count settlements, other scopes count admissions.
+const EVENT_METRICS_SQL = `
       COUNT(*) FILTER (WHERE event_type = 'error') AS errors,
       COUNT(*) FILTER (WHERE event_type = 'blocked') AS blocked_count,
       COUNT(*) FILTER (WHERE event_type = 'warning') AS warning_count,
@@ -1852,10 +1847,22 @@ async function queryFilteredTotals(settings, filters, pool = getRuntimeStorePool
       ${cacheWriteAggregateSql(true)},
       COALESCE(SUM(model_router_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS model_router_cost_amount,
       COALESCE(SUM(actual_model_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS estimated_cost_amount,
+      COALESCE(SUM(estimated_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS estimated_cost_amount`;
+
+const EVENT_AGGREGATES_SQL = `${EVENT_METRICS_SQL},
       MAX(currency) FILTER (WHERE event_type = 'usage' AND model_router_cost_amount > 0) AS model_router_cost_currency,
       MAX(currency) FILTER (WHERE event_type = 'usage' AND actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND estimated_cost_amount > 0) AS estimated_cost_currency
+      MAX(currency) FILTER (WHERE event_type = 'usage' AND estimated_cost_amount > 0) AS estimated_cost_currency`;
+
+async function queryFilteredTotals(settings, filters, pool = getRuntimeStorePool(settings)) {
+  const { schemaName, eventsTableName } = getQualifiedTableNames(settings);
+  const filterParts = buildEventFilterParts(filters);
+  const whereSql = filterParts.clauses.length ? `WHERE ${filterParts.clauses.join(" AND ")}` : "";
+  const result = await pool.query(`
+    SELECT
+      MIN(occurred_at) FILTER (WHERE event_type = 'request') AS started_at,
+      COUNT(*) FILTER (WHERE event_type = 'request') AS requests,
+      ${EVENT_AGGREGATES_SQL}
     FROM ${schemaName}.${eventsTableName}
     ${whereSql}
   `, filterParts.values);
@@ -1867,22 +1874,7 @@ async function queryPerModel(settings, pool = getRuntimeStorePool(settings)) {
   const result = await pool.query(`
     SELECT
       scope_key AS model_id,
-      COALESCE(SUM(requests), 0) AS requests,
-      COALESCE(SUM(errors), 0) AS errors,
-      COALESCE(SUM(blocked_count), 0) AS blocked_count,
-      COALESCE(SUM(warning_count), 0) AS warning_count,
-      COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql()},
-      COALESCE(SUM(model_router_cost_amount), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount), 0) AS estimated_cost_amount,
-      MAX(currency) FILTER (WHERE model_router_cost_amount > 0) AS model_router_cost_currency,
-      MAX(currency) FILTER (WHERE actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE estimated_cost_amount > 0) AS estimated_cost_currency
+      ${ROLLUP_AGGREGATES_SQL}
     FROM ${schemaName}.${rollupsTableName}
     WHERE grain = 'daily' AND scope_type = 'model' AND scope_key <> ''
     GROUP BY scope_key
@@ -1900,21 +1892,7 @@ async function queryFilteredPerModel(settings, filters, pool = getRuntimeStorePo
     SELECT
       model_id,
       COUNT(*) FILTER (WHERE event_type = 'request') AS requests,
-      COUNT(*) FILTER (WHERE event_type = 'error') AS errors,
-      COUNT(*) FILTER (WHERE event_type = 'blocked') AS blocked_count,
-      COUNT(*) FILTER (WHERE event_type = 'warning') AS warning_count,
-      COALESCE(SUM(prompt_tokens) FILTER (WHERE event_type = 'usage'), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens) FILTER (WHERE event_type = 'usage'), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens) FILTER (WHERE event_type = 'usage'), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens) FILTER (WHERE event_type = 'usage'), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests) FILTER (WHERE event_type = 'usage'), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql(true)},
-      COALESCE(SUM(model_router_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS estimated_cost_amount,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND model_router_cost_amount > 0) AS model_router_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND estimated_cost_amount > 0) AS estimated_cost_currency
+      ${EVENT_AGGREGATES_SQL}
     FROM ${schemaName}.${eventsTableName}
     ${whereSql}
     GROUP BY model_id
@@ -1929,22 +1907,7 @@ async function queryPerActualModel(settings, pool = getRuntimeStorePool(settings
     SELECT
       scope_key AS model_id,
       scope_subkey AS actual_model_id,
-      COALESCE(SUM(requests), 0) AS requests,
-      COALESCE(SUM(errors), 0) AS errors,
-      COALESCE(SUM(blocked_count), 0) AS blocked_count,
-      COALESCE(SUM(warning_count), 0) AS warning_count,
-      COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql()},
-      COALESCE(SUM(model_router_cost_amount), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount), 0) AS estimated_cost_amount,
-      MAX(currency) FILTER (WHERE model_router_cost_amount > 0) AS model_router_cost_currency,
-      MAX(currency) FILTER (WHERE actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE estimated_cost_amount > 0) AS estimated_cost_currency
+      ${ROLLUP_AGGREGATES_SQL}
     FROM ${schemaName}.${rollupsTableName}
     WHERE grain = 'daily' AND scope_type = 'actual_model' AND scope_key <> '' AND scope_subkey <> ''
     GROUP BY scope_key, scope_subkey
@@ -1963,21 +1926,7 @@ async function queryFilteredPerActualModel(settings, filters, pool = getRuntimeS
       model_id,
       actual_model_id,
       COUNT(*) FILTER (WHERE event_type = 'usage') AS requests,
-      COUNT(*) FILTER (WHERE event_type = 'error') AS errors,
-      COUNT(*) FILTER (WHERE event_type = 'blocked') AS blocked_count,
-      COUNT(*) FILTER (WHERE event_type = 'warning') AS warning_count,
-      COALESCE(SUM(prompt_tokens) FILTER (WHERE event_type = 'usage'), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens) FILTER (WHERE event_type = 'usage'), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens) FILTER (WHERE event_type = 'usage'), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens) FILTER (WHERE event_type = 'usage'), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests) FILTER (WHERE event_type = 'usage'), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql(true)},
-      COALESCE(SUM(model_router_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS estimated_cost_amount,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND model_router_cost_amount > 0) AS model_router_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND estimated_cost_amount > 0) AS estimated_cost_currency
+      ${EVENT_AGGREGATES_SQL}
     FROM ${schemaName}.${eventsTableName}
     ${whereSql}
     GROUP BY model_id, actual_model_id
@@ -1991,22 +1940,7 @@ async function queryPerKey(settings, pool = getRuntimeStorePool(settings)) {
   const result = await pool.query(`
     SELECT
       scope_key AS key_id,
-      COALESCE(SUM(requests), 0) AS requests,
-      COALESCE(SUM(errors), 0) AS errors,
-      COALESCE(SUM(blocked_count), 0) AS blocked_count,
-      COALESCE(SUM(warning_count), 0) AS warning_count,
-      COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql()},
-      COALESCE(SUM(model_router_cost_amount), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount), 0) AS estimated_cost_amount,
-      MAX(currency) FILTER (WHERE model_router_cost_amount > 0) AS model_router_cost_currency,
-      MAX(currency) FILTER (WHERE actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE estimated_cost_amount > 0) AS estimated_cost_currency
+      ${ROLLUP_AGGREGATES_SQL}
     FROM ${schemaName}.${rollupsTableName}
     WHERE grain = 'daily' AND scope_type = 'key' AND scope_key <> ''
     GROUP BY scope_key
@@ -2090,21 +2024,7 @@ async function queryFilteredPerKey(settings, filters, pool = getRuntimeStorePool
     SELECT
       key_id,
       COUNT(*) FILTER (WHERE event_type = 'request') AS requests,
-      COUNT(*) FILTER (WHERE event_type = 'error') AS errors,
-      COUNT(*) FILTER (WHERE event_type = 'blocked') AS blocked_count,
-      COUNT(*) FILTER (WHERE event_type = 'warning') AS warning_count,
-      COALESCE(SUM(prompt_tokens) FILTER (WHERE event_type = 'usage'), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens) FILTER (WHERE event_type = 'usage'), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens) FILTER (WHERE event_type = 'usage'), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens) FILTER (WHERE event_type = 'usage'), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests) FILTER (WHERE event_type = 'usage'), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql(true)},
-      COALESCE(SUM(model_router_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS estimated_cost_amount,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND model_router_cost_amount > 0) AS model_router_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND actual_model_cost_amount > 0) AS actual_model_cost_currency,
-      MAX(currency) FILTER (WHERE event_type = 'usage' AND estimated_cost_amount > 0) AS estimated_cost_currency
+      ${EVENT_AGGREGATES_SQL}
     FROM ${schemaName}.${eventsTableName}
     ${whereSql}
     GROUP BY key_id
@@ -2153,18 +2073,7 @@ async function queryFilteredRollupSeries(settings, filters, grain, limit, pool =
     SELECT
       ${bucketExpr} AS bucket_start,
       COUNT(*) FILTER (WHERE event_type = 'request') AS requests,
-      COUNT(*) FILTER (WHERE event_type = 'error') AS errors,
-      COUNT(*) FILTER (WHERE event_type = 'blocked') AS blocked_count,
-      COUNT(*) FILTER (WHERE event_type = 'warning') AS warning_count,
-      COALESCE(SUM(prompt_tokens) FILTER (WHERE event_type = 'usage'), 0) AS prompt_tokens,
-      COALESCE(SUM(completion_tokens) FILTER (WHERE event_type = 'usage'), 0) AS completion_tokens,
-      COALESCE(SUM(total_tokens) FILTER (WHERE event_type = 'usage'), 0) AS total_tokens,
-      COALESCE(SUM(cached_tokens) FILTER (WHERE event_type = 'usage'), 0) AS cached_tokens,
-      COALESCE(SUM(text_unknown_cost_requests) FILTER (WHERE event_type = 'usage'), 0) AS text_unknown_cost_requests,
-      ${cacheWriteAggregateSql(true)},
-      COALESCE(SUM(model_router_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS model_router_cost_amount,
-      COALESCE(SUM(actual_model_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS actual_model_cost_amount,
-      COALESCE(SUM(estimated_cost_amount) FILTER (WHERE event_type = 'usage'), 0) AS estimated_cost_amount,
+      ${EVENT_METRICS_SQL},
       MAX(currency) FILTER (WHERE event_type = 'usage' AND estimated_cost_amount > 0) AS currency
     FROM ${schemaName}.${eventsTableName}
     ${whereSql}
@@ -2221,42 +2130,7 @@ async function queryFilteredTopSignalScopes(settings, filters, eventType, valueC
   }));
 }
 
-async function queryRecentSignals(settings, eventType, limit = 12, pool = getRuntimeStorePool(settings)) {
-  const { schemaName, eventsTableName } = getQualifiedTableNames(settings);
-  const result = await pool.query(`
-    SELECT
-      occurred_at,
-      request_id,
-      key_id,
-      model_id,
-      actual_model_id,
-      route_key,
-      backend_route_key,
-      blocked_reason,
-      signal_name,
-      currency,
-      payload
-    FROM ${schemaName}.${eventsTableName}
-    WHERE event_type = $1
-    ORDER BY occurred_at DESC
-    LIMIT $2
-  `, [eventType, limit]);
-  return result.rows.map((row) => ({
-    occurredAt: row.occurred_at instanceof Date ? row.occurred_at.toISOString() : String(row.occurred_at || ""),
-    requestId: String(row.request_id || ""),
-    keyId: String(row.key_id || ""),
-    modelId: String(row.model_id || ""),
-    actualModelId: String(row.actual_model_id || ""),
-    routeKey: String(row.route_key || ""),
-    backendRouteKey: String(row.backend_route_key || ""),
-    blockedReason: String(row.blocked_reason || ""),
-    signalName: String(row.signal_name || ""),
-    currency: String(row.currency || "USD"),
-    payload: asPlainObject(row.payload)
-  }));
-}
-
-async function queryFilteredRecentSignals(settings, filters, eventType, limit = 12, pool = getRuntimeStorePool(settings)) {
+async function queryRecentSignals(settings, filters, eventType, limit = 12, pool = getRuntimeStorePool(settings)) {
   const { schemaName, eventsTableName } = getQualifiedTableNames(settings);
   const filterParts = buildEventFilterParts(filters, 2);
   const whereClauses = [`event_type = $1`, ...filterParts.clauses];
@@ -2411,8 +2285,8 @@ async function getRuntimeStatsSnapshotInternal(config, fallbackStats, options) {
       () => useFilteredQueryPath ? queryFilteredRollupSeries(settings, filters, "weekly", 12, client) : queryRollupSeries(settings, "weekly", 12, client),
       () => useFilteredQueryPath ? queryFilteredTopSignalScopes(settings, filters, "blocked", "blocked_reason", 10, client) : queryTopSignalScopes(settings, "blocked_reason", "blocked_count", 10, client),
       () => useFilteredQueryPath ? queryFilteredTopSignalScopes(settings, filters, "warning", "signal_name", 10, client) : queryTopSignalScopes(settings, "warning_event", "warning_count", 10, client),
-      () => useFilteredQueryPath ? queryFilteredRecentSignals(settings, filters, "blocked", 12, client) : queryRecentSignals(settings, "blocked", 12, client),
-      () => useFilteredQueryPath ? queryFilteredRecentSignals(settings, filters, "warning", 12, client) : queryRecentSignals(settings, "warning", 12, client),
+      () => queryRecentSignals(settings, filters, "blocked", 12, client),
+      () => queryRecentSignals(settings, filters, "warning", 12, client),
       () => queryMediaAggregates(settings, filters, modelsResetAt, client),
       () => queryBillingTiers(settings, modelFilters, useFilteredQueryPath, client),
       () => queryChannelDetails(settings, modelFilters, useFilteredQueryPath, client)
