@@ -60,7 +60,7 @@ App tests continue to cover CAS conflicts, history rollback, stage retry, and
 snapshot fencing through the extracted draft/save controller.
 The shell regressions also switch away from and back to selected settings
 sections (not just fresh page loads), and exercise the single channel creation
-entry with exactly four provider choices and conditional Copilot authorization.
+entry with five provider choices and conditional Copilot authorization.
 Channel form tests retain explicit Catalog approval, stale-discovery fencing,
 invalid mapping JSON retention and no implicit publication/Key grants.
 They also cover same-name model IDs, reuse/bulk activation of deployment-to-card
@@ -69,8 +69,12 @@ permissions. The exposed-model table separates display names from public IDs,
 defaults to collapsed per-deployment channel details (including disabled rows),
 and retains read-only expansion, legacy Catalog matching and model-only bulk
 selection. Its default-route column honors only overrides for the current binding.
-Batch exposure distinguishes a sole available preselection from publication and
-requires an explicit binding after clearing a multi-channel selection.
+The shared publication wizard exercises managed channels with and without
+deployments, disabled mappings, stale Copilot discovery, inline channel creation,
+alias uniqueness, price import, switch confirmation reset and cancellation.
+Batch exposure preserves a specific channel-row selection and distinguishes a
+sole available preselection from publication. Bound deployments cannot be deleted;
+unpublishing retains mappings unless an unshared one is explicitly pruned.
 Full-JSON replacement tests fence other persistence entry points
 while raw edits are pending; Copilot setup tests distinguish missing admin
 authentication from GitHub device authorization.

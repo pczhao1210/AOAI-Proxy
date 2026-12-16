@@ -37,9 +37,6 @@ import {
   buildLogSummaryText,
   buildConfigDiffPreview,
   buildImagePlaceholderPayload,
-  buildModelFromPricingTemplate,
-  buildSuggestedUpstreamName,
-  buildUpstreamFromPricingTemplate,
   computeConfigDiff,
   DEFAULT_LOG_FILTERS,
   DEFAULT_MODEL_TEMPLATE,
@@ -55,7 +52,6 @@ import {
   formatEstimatedCost,
   formatRuntimeNumber,
   formatTokenCountCompact,
-  getSuggestedModelRouteValues,
   getPayloadEditorNote,
   getLogDetails,
   getLocalizedLogEventLabel,
@@ -67,9 +63,7 @@ import {
   REDACTED_SECRET_VALUE,
   runtimeTokenHelp,
   summarizeConfigDiff,
-  supportsPricingTemplate,
-  setValueByPath,
-  upsertPricingCatalogEntry
+  setValueByPath
 } from "./utils.js";
 
 const AdvancedTab = lazy(() => import("./components/AdvancedTab.jsx"));
@@ -198,19 +192,11 @@ function AdminConsole() {
   const [compressionStats, setCompressionStats] = useState("");
   const [payloadNote, setPayloadNote] = useState("");
 
-  const [showModelTemplateModal, setShowModelTemplateModal] = useState(false);
   const [runtimeFilters, setRuntimeFilters] = useUrlFilters(DEFAULT_RUNTIME_FILTERS, page?.id === "usage", { keyId: "key", timeRange: "range" });
   const [usageView, setUsageView] = useUrlFilters({ group: "public", tab: "models" }, page?.id === "usage");
   const usageTab = ["models", "keys", "analytics", "signals"].includes(usageView.tab) ? usageView.tab : "models";
   const [runtimeLoader] = useState(() => createRuntimeLoader({ fetchRuntime, fetchStats, initialFilters: runtimeFilters }));
   const runtimeQueryRef = useRef(JSON.stringify(runtimeFilters));
-  const [modelTemplateSearch, setModelTemplateSearch] = useState("");
-  const [selectedPricingTemplateId, setSelectedPricingTemplateId] = useState("");
-  const [templateUpstreamMode, setTemplateUpstreamMode] = useState("existing");
-  const [selectedTemplateUpstreamName, setSelectedTemplateUpstreamName] = useState("");
-  const [templateNewUpstreamName, setTemplateNewUpstreamName] = useState("");
-  const [templateRouteOverride, setTemplateRouteOverride] = useState("");
-  const [templateImportPricing, setTemplateImportPricing] = useState(true);
   const loadRequestRef = useRef(0);
   const currentDraft = useRef(null);
   useLayoutEffect(() => {
@@ -270,33 +256,6 @@ function AdminConsole() {
   const loggingRuntimeText = useMemo(
     () => describeLoggingRuntime(loggingRuntime, t),
     [loggingRuntime, t]
-  );
-  const supportedPricingTemplates = useMemo(
-    () => (pricingLibrary || []).filter((definition) => supportsPricingTemplate(definition)),
-    [pricingLibrary]
-  );
-  const filteredPricingTemplates = useMemo(() => {
-    const keyword = modelTemplateSearch.trim().toLowerCase();
-    return supportedPricingTemplates.filter((definition) => {
-      if (!keyword) return true;
-      return [
-        definition.id,
-        definition.displayName,
-        definition.provider,
-        definition.family,
-        ...(definition.interfaces || [])
-      ]
-        .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(keyword));
-    });
-  }, [supportedPricingTemplates, modelTemplateSearch]);
-  const selectedPricingTemplate = useMemo(
-    () => supportedPricingTemplates.find((definition) => definition.id === selectedPricingTemplateId) || null,
-    [supportedPricingTemplates, selectedPricingTemplateId]
-  );
-  const selectedTemplateRouteOptions = useMemo(
-    () => getSuggestedModelRouteValues(selectedPricingTemplate),
-    [selectedPricingTemplate]
   );
   const runtimeKeyOptions = useMemo(() => {
     const items = new Map();
@@ -834,63 +793,6 @@ function AdminConsole() {
     openNewModelDraft(next);
   }
 
-  function addModel() {
-    if (!supportedPricingTemplates.length) {
-      addBlankModel();
-      return;
-    }
-
-    const defaultTemplate = supportedPricingTemplates[0];
-    setModelTemplateSearch("");
-    setSelectedPricingTemplateId(defaultTemplate.id);
-    const firstLegacyUpstream = config?.upstreams?.find(up => !up.channelId);
-    setTemplateUpstreamMode(firstLegacyUpstream ? "existing" : "new");
-    setSelectedTemplateUpstreamName(firstLegacyUpstream?.name || "");
-    setTemplateNewUpstreamName(buildSuggestedUpstreamName(defaultTemplate, config));
-    setTemplateRouteOverride("");
-    setTemplateImportPricing(true);
-    setShowModelTemplateModal(true);
-  }
-
-  function applyPricingTemplateSelection() {
-    if (!selectedPricingTemplate) return;
-
-    const next = cloneJson(config);
-    {
-      next.upstreams = Array.isArray(next.upstreams) ? next.upstreams : [];
-      next.models = Array.isArray(next.models) ? next.models : [];
-
-      let upstreamName = selectedTemplateUpstreamName;
-      const existingUpstreamNames = next.upstreams.map((item) => item?.name).filter(Boolean);
-      const shouldCreateNewUpstream = templateUpstreamMode === "new" || !upstreamName;
-
-      if (shouldCreateNewUpstream) {
-        upstreamName = ensureUniqueName(
-          templateNewUpstreamName || buildSuggestedUpstreamName(selectedPricingTemplate, next),
-          existingUpstreamNames
-        );
-        next.upstreams.push(buildUpstreamFromPricingTemplate(selectedPricingTemplate, upstreamName));
-      }
-
-      const modelEntry = buildModelFromPricingTemplate(selectedPricingTemplate, upstreamName, next);
-      if (templateRouteOverride) {
-        modelEntry.routes = {
-          ...(modelEntry.routes && typeof modelEntry.routes === "object" ? modelEntry.routes : {}),
-          "*": templateRouteOverride
-        };
-      }
-      next.models.push(modelEntry);
-
-      if (templateImportPricing) upsertPricingCatalogEntry(next, selectedPricingTemplate);
-
-      const upstream = next.upstreams.find((item) => item?.name === upstreamName);
-      if (upstream && (!Array.isArray(upstream.capabilities) || upstream.capabilities.length === 0)) {
-        upstream.capabilities = [...modelEntry.capabilities];
-      }
-    }
-    if (openNewModelDraft(next)) setShowModelTemplateModal(false);
-  }
-
   function toggleLogLevel(level) {
     setLogFilters((current) => {
       const exists = current.level.includes(level);
@@ -1307,96 +1209,6 @@ function AdminConsole() {
         ) : null}
       </Modal>
 
-      <Modal
-        title={t("routing.template.title", "Select Model Template")}
-        isOpen={showModelTemplateModal}
-        onClose={() => setShowModelTemplateModal(false)}
-        onConfirm={applyPricingTemplateSelection}
-        confirmLabel={t("routing.template.confirm", "Create Model")}
-        cancelLabel={t("common.cancel", "Cancel")}
-        closeLabel={t("common.close", "Close")}
-        disabled={!selectedPricingTemplate}
-      >
-        <div className="stack-lg">
-          <p className="muted">{t("routing.template.desc", "Choose a pricing library template to fill model capabilities, routes, pricingRef, and optional pricing catalog entries.")}</p>
-          <input
-            type="search"
-            className="search-field"
-            placeholder={t("routing.template.search", "Search templates...")}
-            value={modelTemplateSearch}
-            onChange={(event) => setModelTemplateSearch(event.target.value)}
-          />
-
-          <div className="template-list">
-            {filteredPricingTemplates.length ? filteredPricingTemplates.map((definition) => {
-              const selected = definition.id === selectedPricingTemplateId;
-              return (
-                <button
-                  key={definition.id}
-                  type="button"
-                  className={selected ? "template-option selected" : "template-option"}
-                  onClick={() => {
-                    setSelectedPricingTemplateId(definition.id);
-                    setTemplateRouteOverride("");
-                  }}
-                >
-                  <div className="template-option-head">
-                    <strong>{definition.displayName}</strong>
-                    <span>{definition.id}</span>
-                  </div>
-                  <div className="template-option-meta">
-                    <span>{t("routing.template.provider", "Provider")}: {definition.provider}</span>
-                    <span>{t("routing.template.interfaces", "Interfaces")}: {(definition.interfaces || []).join(", ") || "-"}</span>
-                    <span>{t("routing.template.capabilities", "Capabilities")}: {(definition.capabilities || []).join(", ") || "-"}</span>
-                  </div>
-                </button>
-              );
-            }) : <div className="empty-state">{t("routing.template.noResults", "No matching templates found.")}</div>}
-          </div>
-
-          <div className="form-grid compact">
-            <label className="field">
-              <span className="field-label">{t("routing.template.upstreamMode", "Upstream Target")}</span>
-              <select value={templateUpstreamMode} onChange={(event) => setTemplateUpstreamMode(event.target.value)}>
-                <option value="existing">{t("routing.template.useExistingUpstream", "Use Existing Upstream")}</option>
-                <option value="new">{t("routing.template.createNewUpstream", "Create New Upstream")}</option>
-              </select>
-            </label>
-
-            {templateUpstreamMode === "existing" ? (
-              <label className="field">
-                <span className="field-label">{t("routing.template.selectUpstream", "Existing Upstream")}</span>
-                <select value={selectedTemplateUpstreamName} onChange={(event) => setSelectedTemplateUpstreamName(event.target.value)}>
-                  {(config?.upstreams || []).filter(up => !up.channelId).map((upstream) => (
-                    <option key={upstream.name} value={upstream.name}>{upstream.name}</option>
-                  ))}
-                </select>
-              </label>
-            ) : (
-              <label className="field">
-                <span className="field-label">{t("routing.template.newUpstreamName", "New Upstream Name")}</span>
-                <input value={templateNewUpstreamName} onChange={(event) => setTemplateNewUpstreamName(event.target.value)} />
-              </label>
-            )}
-
-            <label className="field">
-              <span className="field-label">{t("routing.template.defaultRoute", "Default Route")}</span>
-              <select value={templateRouteOverride} onChange={(event) => setTemplateRouteOverride(event.target.value)}>
-                <option value="">{t("routing.route.auto", "Use template default")}</option>
-                {selectedTemplateRouteOptions.map((routeValue) => (
-                  <option key={routeValue} value={routeValue}>{t(`routing.route.${routeValue}`, routeValue)}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <label className="inline">
-            <input type="checkbox" checked={templateImportPricing} onChange={(event) => setTemplateImportPricing(event.target.checked)} />
-            <span>{t("routing.template.importPricing", "Import pricing catalog entry together")}</span>
-          </label>
-        </div>
-      </Modal>
-
       {page?.id === "settings" && subsection !== "json" ? <div className="table-toolbar">
         <input type="search" value={settingsFilters.search} aria-label={t("ui.settingsSearch")} placeholder={t("ui.settingsSearch")}
           onChange={event => setSettingsFilters(current => ({ ...current, search: event.target.value }))} />
@@ -1464,7 +1276,7 @@ function AdminConsole() {
       {activeTab === "routing" && config ? (
         <RoutingTab
           view={page?.id}
-          key={routingGeneration}
+          key={`${page?.id}:${routingGeneration}`}
           config={config}
           loadedConfig={loadedConfig}
           copilotOperations={copilotOperations.current}
@@ -1479,7 +1291,7 @@ function AdminConsole() {
           capabilityPreview={dirty}
           capabilityFallbackModels={capabilityFallbackModels}
           updateConfig={updateConfig}
-          addModel={addModel}
+          eligibility={harnessEligibilityFresh ? harnessEligibility : null}
           addBlankModel={addBlankModel}
           mappingDrafts={mappingDrafts}
           setMappingDrafts={setMappingDrafts}

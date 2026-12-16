@@ -218,10 +218,10 @@ base path to both the router and API client; `/admin/...` compatibility links
 redirect to the configured path. Unknown API paths still return API errors.
 
 - Tables support sorting, column visibility, selection, and draft-only bulk
-  enable/disable. Models default to canonical-model grouping. Narrow screens
+  enable/disable. Exposed models are listed by public ID. Narrow screens
   keep horizontal scrolling inside tables; complex editing is intended for a
   wider screen.
-- **Channels → Add Upstream** is the single creation entry. Choose Azure,
+- **Channels → Add channel** supports Azure,
   Azure Speech, GitHub Copilot, OpenAI Compatible, or Anthropic, then configure
   the channel. Azure Speech channels carry only the `audio/speech` and
   `audio/transcriptions` Speech routes and use the Speech resource key; MAI Voice
@@ -246,8 +246,8 @@ redirect to the configured path. Unknown API paths still return API errors.
   These controls use the existing `modelMappings`/`enabled` binding format.
   Legacy direct bindings use the same controls when the Catalog resolves them;
   the first edit migrates only the draft, retaining public identities/overrides.
-  Mapping/enablement does not publish a model or grant Key access: publish under
-  **Exposed models**, then grant permissions under **API Keys**.
+  Mapping/enablement does not publish a model or grant Key access. Publish
+  here or under **Exposed models**, then manage permissions under **API Keys**.
 - Key/channel/model Sheets edit complete local copies. **Apply to draft** merges
   the copy into the global configuration draft, not the running service, and
   closes the Sheet.
@@ -419,11 +419,18 @@ The log panel uses a compact always-visible toolbar plus collapsible advanced fi
 
 ### Channels, exposed models and key access
 
-In **Upstream / Model**, enter each channel's actual deployment IDs and map them to exact Catalog IDs. For an existing upstream, **Enable channel mappings in draft** previews an explicit migration; loading a legacy config does not migrate it. An enabled row is available for selection, not automatically published. In **Exposed models**, select the subset to publish and, for ambiguous candidates, choose the exact channel and deployment. A sole available channel is shown as a preselection, not a publication; only checking the model and applying the batch selection adds it to the draft. With multiple choices, the `—` option clears the channel selection, and publication stays disabled until a valid channel is selected. Changing that binding keeps the public model ID. Renaming, retargeting or disabling a row that an exposed model is bound to applies immediately; the channel editor then lists the models whose binding will break, and each link applies the channel draft and opens that model to reselect its binding. Deleting a bound row (or removing its channel model ID) asks for confirmation and also deletes the bound public models from the draft, removing their Key, Harness and default-model references; a Key emptied this way stays restricted. Deleting a public model also deletes its mapping row when no other model selects it, while unpublishing in **Exposed models** keeps the rows. Saving still rejects any binding that does not resolve. There is no automatic failover.
+Channels map real deployment IDs to exact Catalog IDs. A public model binds one public calling ID to one channel and deployment. An enabled mapping is available for selection, not automatically published. There is no automatic failover. Start on either page:
+
+- **Exposed models → Publish model**: search the Catalog or existing mappings, then select a deployment. You can explicitly enable a disabled mapping, add a deployment to an existing ordinary channel or create an ordinary channel inline. A missing selection never creates a channel. Disabled channels link to configuration; GitHub Copilot requires current discovery and approved routes. Legacy direct bindings remain under **Advanced**; use **Enable channel mappings in draft** to migrate. Loading a configuration does not migrate it.
+- **Channels → Models & mappings**: use **Add to channel only**, **Add and publish**, or publish an individual row. Select rows and **Publish selected** for a batch scoped to this channel. From **Exposed models → Batch model exposure**, choose across channels. A sole available deployment is preselected, not published. Multiple candidates require an explicit choice, including two deployments on the same channel.
+- **Review settings**: choose a unique public ID or, for an existing publication, switch its binding, create an alias or configure a new deployment only. Switching retains the public ID, Key permissions and client memberships, but clears binding-specific Harness confirmations. Compare route overrides, prices, capabilities and static client eligibility; reconfirm client routing as needed. Price import is opt-in and never overwrites an existing entry or imports a card with `pricingCatalogEntry: null`.
+- **Apply to draft** merges the entire operation, including edits from the originating editor. Cancel returns without merging the wizard's changes. Use **Review & Save** to persist and apply the draft.
+
+Removing a bound channel or deployment is blocked: switch or unpublish its public models first. Renaming, retargeting or disabling a mapping flags unresolved bindings; the warning links apply the channel draft before opening each affected model. Saving rejects unresolved bindings. **Unpublish** keeps the mapping unless you explicitly remove an unshared mapping. Removing references or pruning a mapping requires typing the public ID. Check the listed Key, Harness and default-model references; emptied Key allowlists remain restricted. Batch removal does not cascade through references or multiple aliases.
 
 A saved API-key channel for `openai` at `https://api.openai.com` or `https://api.openai.com/v1` can **Fetch available IDs** through the server. Select and map exact IDs to add disabled rows to the draft; nothing is published. Enter deployment names manually for Azure and other ordinary channels.
 
-The **Exposed models** table lists one public model per row, with separate display name and public calling ID columns, followed by status, current channel, default route, client access, Catalog status, unsaved changes and actions. Use the arrow beside the name to expand its channel mappings (collapsed by default). Each matching deployment has its own row, including disabled mappings/channels; the current binding is marked. Catalog IDs and upstream deployment IDs remain in the details instead of obscuring the public ID. Legacy cross-channel matches require Catalog evidence. Expanding is read-only and does not switch bindings.
+The **Exposed models** table shows the public ID, current channel and deployment, available deployment count, default route, client access and Catalog ID. Search by ID, channel or deployment, or filter for a channel or broken bindings. Expand the name to compare deployments, including disabled ones. Expanding alone changes nothing; use **Switch here**, **Add deployment** or **New public alias** to open the wizard. Legacy cross-channel matches require Catalog evidence.
 
 Grant access only in **Key Governance**. New keys default to **Selected public models only**, with no models selected. **All** includes future publications. Legacy keys without a mode retain their previous permissions. Anonymous access is a separate identity: require API keys for isolation. Review and save the draft once. See the [schema, migration and downgrade notes](docs/configuration/feature-flags.zh-CN.md#普通渠道映射暴露与-key-权限).
 

@@ -64,7 +64,7 @@ test("channel model IDs create identity bindings or enable deployment mappings w
   assert.equal(latest.upstreams[0].modelMappings.find(row => row.sourceModelId === "direct").enabled, false);
 });
 
-test("mapping edits that break a binding apply with model links, and deleting a bound row deletes its models", async ctx => {
+test("mapping edits flag broken bindings and deleting a bound deployment requires migration first", async () => {
   const { act } = await import("@testing-library/react/pure.js");
   const { MappingEditor } = await loadAdminModule("/admin-ui/src/components/ChannelModels.jsx");
   const channelId = "ds";
@@ -84,7 +84,7 @@ test("mapping edits that break a binding apply with model links, and deleting a 
     setConfigFromTest = setConfig;
     return createElement(MappingEditor, { config, up: config.upstreams[0], index: 0, onOpenModel: id => opened.push(id),
       definitions: [{ id: "DeepSeek-V4.1-Flash" }, { id: "DeepSeek-V4.1-Flash-1017" }], drafts, setDrafts,
-      t: (key, fallback, vars) => key.startsWith("channel.deleteCascade") ? `${key}: ${vars.models} | ${vars.references}` : key,
+      t: key => key,
       updateConfig: mutate => setConfig(current => { const next = structuredClone(current); mutate(next); return next; }) });
   }
   const ui = renderElement(createElement(Form));
@@ -116,27 +116,15 @@ test("mapping edits that break a binding apply with model links, and deleting a 
   assert.ok(ui.getByText("channel.bindingUnresolved"));
   await reset();
 
-  const confirm = ctx.mock.method(globalThis.window, "confirm", () => false);
-  const cascaded = {
-    upstreams: initial.upstreams, models: [], media: { generation: { defaultModel: "" } },
-    apiKeys: [{ id: "legacy", modelAccessMode: "selected", allowedModels: [] }, initial.apiKeys[1]]
-  };
-  for (const [remove, remainingRows] of [
-    [() => fireEvent.click(ui.getByRole("button", { name: "entity.delete", exact: true })), []],
-    [() => fireEvent.click(ui.getByRole("button", { name: `entity.delete ${bound.canonicalModelId}` })), [{ ...bound, enabled: false }]]
-  ]) {
-    confirm.mock.mockImplementation(() => false);
-    remove();
+  for (const name of ["entity.delete", `entity.delete ${bound.canonicalModelId}`]) {
+    fireEvent.click(ui.getByRole("button", { name, exact: true }));
     assert.deepEqual(latest, initial);
-    confirm.mock.mockImplementation(() => true);
-    remove();
-    assert.equal(confirm.mock.calls.at(-1).arguments[0],
-      `channel.deleteCascadeRefs: ${model.id} | ${model.id}: Key: legacy, ${model.id}: media.generation.defaultModel`);
-    assert.deepEqual(latest, { ...cascaded, upstreams: [{ ...initial.upstreams[0], modelMappings: remainingRows }] });
-    await reset();
+    const warning = ui.getByRole("alert");
+    assert.match(warning.textContent, /publish.moveFirst.*Key: legacy.*media.generation.defaultModel/);
+    fireEvent.click(within(warning).getByRole("button", { name: model.id }));
+    assert.equal(opened.at(-1), model.id);
   }
 
-  const calls = confirm.mock.callCount();
   fireEvent.click(ui.getByRole("button", { name: "channel.addRow" }));
   fireEvent.change(ui.getByRole("combobox", { name: "channel.source 2" }), { target: { value: replacement.sourceModelId } });
   fireEvent.change(ui.getByRole("combobox", { name: "channel.canonical 2" }), { target: { value: replacement.canonicalModelId } });
@@ -144,7 +132,6 @@ test("mapping edits that break a binding apply with model links, and deleting a 
   await act(async () => setConfigFromTest(current => ({ ...current,
     models: [{ ...current.models[0], selectedBinding: { channelId, sourceModelId: replacement.sourceModelId } }] })));
   fireEvent.click(ui.getAllByRole("button", { name: "entity.delete", exact: true })[0]);
-  assert.equal(confirm.mock.callCount(), calls, "a row no model selects is deleted without a cascade prompt");
   assert.deepEqual(rows(), [replacement]);
   assert.equal(latest.models.length, 1);
   assert.equal(ui.queryByText("channel.bindingUnresolved"), null);
@@ -450,6 +437,176 @@ const sharedDeployments = () => {
     apiKeys: [{ id: "legacy", allowedModels: ["solo"] }] };
 };
 
+const astra = { id: "gpt-6.3-astra", displayName: "Astra", pricingCatalogEntry: null, pricing: { inputPer1mTokens: 3 },
+  proxyTemplate: { routes: { "chat/completions": "responses" } } };
+
+function publicationUI(ui) {
+  const dialog = () => within(ui.getByRole("dialog"));
+  const button = name => dialog().getByRole("button", { name });
+  const click = name => fireEvent.click(button(name));
+  const change = (name, value, role = "textbox") => fireEvent.change(dialog().getByRole(role, { name }), { target: { value } });
+  const start = () => {
+    fireEvent.click(ui.getByRole("button", { name: "publish.action" }));
+    change("ui.search", "6.3", "searchbox");
+    click(/Astra/);
+    click("publish.next");
+  };
+  return { dialog, button, click, change, start };
+}
+
+test("publishing from Catalog adds a deployment atomically to a managed channel without creating a legacy upstream", async ctx => {
+  const initial = { upstreams: [{ channelId: "az", name: "Japan", modelMappings: [] }], models: [],
+    apiKeys: [{ id: "restricted", modelAccessMode: "selected", allowedModels: [] }] };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", { pricingLibrary: [astra] });
+  const { dialog, button, click, change, start } = publicationUI(ui);
+  for (const cancel of [true, false]) {
+    start();
+    assert.ok(dialog().getByText(/Japan/));
+    assert.ok(button("publish.next").disabled);
+    click("publish.addDeployment");
+    change("channel.source", "astra-japan-prod");
+    click("publish.next");
+    assert.ok(dialog().getByText("publish.noImport"));
+    assert.equal(dialog().queryByRole("checkbox"), null);
+    assert.deepEqual(state.config, initial);
+    click(cancel ? "common.cancel" : "ui.applyDraft");
+    if (cancel) assert.deepEqual(state.config, initial);
+  }
+  assert.equal(state.config.upstreams.length, 1);
+  assert.deepEqual(state.config.upstreams[0].modelMappings, [{ sourceModelId: "astra-japan-prod", canonicalModelId: astra.id,
+    enabled: true, routes: astra.proxyTemplate.routes }]);
+  assert.deepEqual(state.config.models, [{ id: astra.id, canonicalModelId: astra.id, displayName: "Astra",
+    selectedBinding: { channelId: "az", sourceModelId: "astra-japan-prod" } }]);
+  assert.equal(resolveChannelModels(state.config, new Set([astra.id]))[0].targetModel, "astra-japan-prod");
+  assert.deepEqual(state.config.apiKeys, initial.apiKeys);
+  assert.equal(state.config.access, undefined);
+});
+
+test("publication lists disabled, legacy and Copilot channels, requires explicit deployment and refuses duplicate sources", async ctx => {
+  const row = sourceModelId => ({ sourceModelId, canonicalModelId: astra.id, enabled: true });
+  const initial = { upstreams: [
+    { channelId: "az", name: "East", modelMappings: [row("a"), row("b"), { ...row("c"), enabled: false, pricing: { inputPer1mTokens: 0 } }] },
+    { channelId: "off", name: "Off", status: "disabled", modelMappings: [row("disabled")] },
+    { name: "Legacy" }, { name: "GH", provider: "github-copilot", channelId: "gh", modelMappings: [row("not-discovered")] }
+  ], models: [] };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", { pricingLibrary: [astra] });
+  const { dialog, button, click, change, start } = publicationUI(ui);
+  start();
+  assert.equal(dialog().getByRole("link", { name: "publish.migrate" }).getAttribute("href"), "/channels?edit=Legacy&tab=mappings");
+  assert.equal(dialog().getAllByRole("radio").length, 5);
+  assert.ok(dialog().getByRole("radio", { name: /not-discovered/ }).disabled);
+  assert.ok(dialog().getByRole("radio", { name: /disabled/ }).disabled);
+  assert.ok(button("publish.next").disabled);
+  click("publish.addDeployment");
+  change("channel.source", "a");
+  assert.ok(button("publish.next").disabled);
+  assert.match(dialog().getByRole("alert").textContent, /duplicates/);
+  fireEvent.click(dialog().getByRole("radio", { name: /publish.enableSelect/ }));
+  click("publish.next");
+  click("ui.applyDraft");
+  assert.deepEqual(state.config.upstreams[0].modelMappings[2], { ...initial.upstreams[0].modelMappings[2], enabled: true });
+  assert.equal(state.config.models[0].selectedBinding.sourceModelId, "c");
+  assert.deepEqual(state.config.upstreams.slice(1), initial.upstreams.slice(1));
+});
+
+test("switching from model details preserves alias policies and Key permissions and discards only route confirmations", async ctx => {
+  const initial = sharedDeployments();
+  const model = initial.models[0];
+  Object.assign(model, { clientCompatibility: { codex: true }, confirmedRouteBinding: model.selectedBinding, clientConversion: { codex: true },
+    bindingOverride: { ...model.selectedBinding, pricing: { inputPer1mTokens: 0 } }, accessTags: ["private"] });
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", { pricingLibrary: [{ id: model.canonicalModelId }] });
+  fireEvent.click(ui.getAllByRole("button", { name: "ui.expandDetails" })[0]);
+  fireEvent.click(ui.getByRole("button", { name: "publish.switchHere" }));
+  const { dialog, click } = publicationUI(ui);
+  click("publish.next");
+  assert.ok(dialog().getByText("channel.switchHint"));
+  assert.ok(dialog().getByText("bindingOverride.pricing"));
+  assert.deepEqual(state.config, initial);
+  click("ui.applyDraft");
+  const expected = structuredClone(initial);
+  expected.models[0].selectedBinding = { channelId: "east", sourceModelId: "dep-b" };
+  delete expected.models[0].clientConversion;
+  delete expected.models[0].confirmedRouteBinding;
+  assert.deepEqual(state.config, expected);
+});
+
+test("channel publication carries unsaved edits, supports aliases and cancels back to the original sheet", async ctx => {
+  const initial = sharedDeployments();
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/channels?edit=east&tab=mappings", { pricingLibrary: [{ id: "gpt-5.5" }] });
+  const { button, click, change, dialog } = publicationUI(ui);
+  fireEvent.click(dialog().getByRole("tab", { name: "ui.connection" }));
+  change("field.name", "Renamed");
+  fireEvent.click(dialog().getByRole("tab", { name: "ui.mappings" }));
+  for (const cancel of [true, false]) {
+    fireEvent.click(dialog().getAllByRole("button", { name: "publish.alias" })[0]);
+    click("publish.next");
+    change("routing.field.proxyModelId", "solo");
+    assert.ok(button("ui.applyDraft").disabled);
+    change("routing.field.proxyModelId", "other");
+    assert.deepEqual(state.config, initial);
+    click(cancel ? "common.cancel" : "ui.applyDraft");
+    if (cancel) assert.ok(ui.getByRole("dialog", { name: "Renamed" }));
+  }
+  assert.equal(state.config.upstreams[0].name, "Renamed");
+  assert.deepEqual(state.config.models.at(-1), { ...initial.models[0], id: "other" });
+  assert.deepEqual(state.config.apiKeys, initial.apiKeys);
+});
+
+test("batch publication from a channel retains the selected deployment even with another candidate", async ctx => {
+  const initial = sharedDeployments();
+  initial.models = [];
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/channels?edit=east&tab=mappings", { pricingLibrary: [{ id: "gpt-5.5" }] });
+  const { dialog, click } = publicationUI(ui);
+  fireEvent.click(dialog().getByRole("checkbox", { name: "publish.batch dep-b" }));
+  click("publish.batch (1)");
+  assert.ok(dialog().getByRole("checkbox", { name: "gpt-5.5" }).checked);
+  click(/channel.publish/);
+  assert.deepEqual(state.config.models, [{ id: "gpt-5.5", canonicalModelId: "gpt-5.5", selectedBinding: { channelId: "east", sourceModelId: "dep-b" } }]);
+  assert.deepEqual(state.config.upstreams, initial.upstreams);
+});
+
+test("an explicitly created channel and optional pricing import are applied with the publication, never on cancel", async ctx => {
+  const initial = { upstreams: [], models: [], apiKeys: [] };
+  const card = { ...astra, pricingCatalogEntry: { inputPer1mTokens: 0 } };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", { pricingLibrary: [card] });
+  const { dialog, button, click, change, start } = publicationUI(ui);
+  for (const cancel of [true, false]) {
+    start();
+    change("routing.addUpstream", "azure-openai", "combobox");
+    change("field.name", "Azure-Test");
+    fireEvent.click(dialog().getByRole("checkbox", { name: "publish.sameId" }));
+    assert.ok(button("publish.next").disabled);
+    change("field.baseUrl", "https://example.invalid");
+    click("publish.next");
+    fireEvent.click(dialog().getByRole("checkbox", { name: "routing.template.importPricing" }));
+    assert.deepEqual(state.config, initial);
+    click(cancel ? "common.cancel" : "ui.applyDraft");
+    if (cancel) assert.deepEqual(state.config, initial);
+  }
+  const up = state.config.upstreams[0];
+  assert.equal(up.name, "Azure-Test");
+  assert.ok(up.channelId);
+  assert.deepEqual(state.config.models[0].selectedBinding, { channelId: up.channelId, sourceModelId: card.id });
+  assert.deepEqual(state.config.access.pricingCatalog, { [card.id]: card.pricingCatalogEntry });
+});
+
+test("an already published model can receive only a deployment without changing its public binding", async ctx => {
+  const initial = sharedDeployments();
+  initial.upstreams.push({ name: "Japan", channelId: "jp", modelMappings: [] });
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", { pricingLibrary: [{ id: "gpt-5.5" }] });
+  const { click, change, button } = publicationUI(ui);
+  fireEvent.click(ui.getAllByRole("button", { name: "ui.expandDetails" })[0]);
+  fireEvent.click(ui.getByRole("button", { name: "publish.addDeployment" }));
+  change("channel.source", "Japan-Mini");
+  click("publish.next");
+  assert.ok(button("ui.applyDraft").disabled);
+  change("ui.actions", "deploy", "combobox");
+  click("ui.applyDraft");
+  assert.deepEqual(state.config.upstreams[1].modelMappings, [{ sourceModelId: "Japan-Mini", canonicalModelId: "gpt-5.5", enabled: true }]);
+  assert.deepEqual(state.config.models, initial.models);
+  assert.deepEqual(state.config.apiKeys, initial.apiKeys);
+});
+
 test("advanced channel JSON edits one draft, retains invalid text, and keeps legacy model names in sync", async ctx => {
   const initial = { upstreams: [{ name: "One", auth: { mode: "apiKey", apiKey: "__AOAI_PROXY_REDACTED__" }, priority: 1 },
     { name: "Two", routes: {} }], models: [{ id: "legacy", upstream: "One" }], apiKeys: [{ id: "untouched" }] };
@@ -601,21 +758,31 @@ test("a channel warning link applies the channel draft before opening the model 
   assert.deepEqual(state.config.models, initial.models);
 });
 
-test("deleting a public model also deletes its mapping row unless another model selects it", async ctx => {
+test("unpublishing retains deployments unless explicitly pruned, protects shared rows and restricts emptied keys", async ctx => {
   const initial = sharedDeployments();
   const { ui, state } = await renderRoutingPage(ctx, initial, "/models?group=public");
-  const prompt = ctx.mock.method(globalThis.window, "prompt", () => "");
-  const remove = id => {
-    prompt.mock.mockImplementation(() => id);
+  const remove = (id, prune = false) => {
     const row = ui.getAllByRole("row").find(candidate => within(candidate).queryByRole("button", { name: id }));
-    fireEvent.click(within(row).getByRole("button", { name: "entity.delete" }));
-    return prompt.mock.calls.at(-1).arguments[0];
+    fireEvent.click(within(row).getByRole("button", { name: "publish.unpublish" }));
+    const dialog = within(ui.getByRole("dialog"));
+    const checkbox = dialog.queryByRole("checkbox");
+    if (id === "shared-1") assert.equal(checkbox, null);
+    else assert.equal(checkbox.checked, false);
+    if (prune) fireEvent.click(checkbox);
+    const apply = dialog.getByRole("button", { name: "ui.applyDraft" });
+    if (prune || id === "solo") {
+      assert.ok(apply.disabled);
+      fireEvent.change(dialog.getByRole("textbox"), { target: { value: id } });
+    }
+    fireEvent.click(apply);
   };
-  assert.equal(remove("solo"), "ui.deleteModelConfirmRefs");
+  remove("solo");
   assert.deepEqual(state.config.models.map(model => model.id), ["shared-1", "shared-2"]);
-  assert.deepEqual(state.config.upstreams[0].modelMappings.map(row => row.sourceModelId), ["dep-b"]);
+  assert.deepEqual(state.config.upstreams, initial.upstreams);
   assert.deepEqual(state.config.apiKeys, [{ id: "legacy", modelAccessMode: "selected", allowedModels: [] }]);
-  assert.equal(remove("shared-1"), "ui.deleteModelConfirm");
+  remove("shared-1");
   assert.deepEqual(state.config.models.map(model => model.id), ["shared-2"]);
-  assert.deepEqual(state.config.upstreams[0].modelMappings.map(row => row.sourceModelId), ["dep-b"]);
+  assert.deepEqual(state.config.upstreams, initial.upstreams);
+  remove("shared-2", true);
+  assert.deepEqual(state.config.upstreams[0].modelMappings.map(row => row.sourceModelId), ["dep-a"]);
 });

@@ -1,17 +1,20 @@
 import { Field, ListInput } from "../../components/ui.jsx";
 import { isCopilotChannel } from "../../copilot.js";
+import { sameBinding } from "../../../../src/channel-bindings.js";
 
 export default function RoutePolicyEditor({ item, channels, tab, update, t }) {
-  const deployment = !channels && item.selectedBinding ? item.bindingOverride || {} : item;
+  const otherBinding = !channels && item.selectedBinding && item.bindingOverride && !sameBinding(item.selectedBinding, item.bindingOverride);
+  const deployment = !channels && item.selectedBinding ? otherBinding ? {} : item.bindingOverride || {} : item;
   const policy = item.requestPolicy || {};
   const setPolicy = (field, value) => update(next => {
     next.requestPolicy = { ...next.requestPolicy, [field]: value };
   });
   if (tab === "routes") return <>
     <p className="field-hint">{t(channels ? "ui.routePathsHelp" : "ui.routeTargetsHelp")}</p>
+    {otherBinding && <p className="binding-warning">{t("publish.retainedOverride")}</p>}
     <div className="form-grid">
       {[...new Set(["chat/completions", "responses", "messages", ...Object.keys(deployment.routes || {})])].map(route => <Field key={route} label={route}>
-        <input readOnly={channels && isCopilotChannel(item)} value={deployment.routes?.[route] ?? ""} onChange={event => {
+        <input readOnly={otherBinding || (channels && isCopilotChannel(item))} value={deployment.routes?.[route] ?? ""} onChange={event => {
           const value = event.target.value;
           update(next => {
             const target = !channels && next.selectedBinding

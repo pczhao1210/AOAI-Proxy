@@ -149,7 +149,7 @@ test("only fresh selectable Copilot discoveries with exact or explicit Catalog I
   assert.deepEqual(calls[1].body, { profile: "vscode", credentialRef: "ref-a" });
 });
 
-test("Copilot discovery unchecks a bound mapping with a warning and deletes bound models with the row", async ctx => {
+test("Copilot discovery flags disabled bindings and blocks deletion while a public model uses the row", async ctx => {
   fakeApi(ctx, () => authorized);
   const copilot = newCopilotChannel("bound", "GitHub");
   copilot.auth.credentialRef = "ref-a";
@@ -162,11 +162,10 @@ test("Copilot discovery unchecks a bound mapping with a warning and deletes boun
   assert.equal(config().upstreams[0].modelMappings[0].enabled, false);
   assert.ok(fields.getByText("channel.bindingUnresolved"));
   assert.ok(fields.getByText("public-exact"));
-  const confirm = ctx.mock.method(globalThis.window, "confirm", () => true);
   fireEvent.click(within(checkbox.closest("tr")).getByRole("button", { name: "entity.delete" }));
-  assert.match(confirm.mock.calls[0].arguments[0], /^channel\.deleteCascade$/);
-  assert.deepEqual(config().upstreams[0].modelMappings, []);
-  assert.deepEqual(config().models, []);
+  assert.ok(fields.getByText("publish.moveFirst"));
+  assert.equal(config().upstreams[0].modelMappings[0].sourceModelId, "exact");
+  assert.equal(config().models[0].id, "public-exact");
 });
 
 test("Copilot login, scoped status and disconnect pass only an opaque credential reference into the draft", async ctx => {

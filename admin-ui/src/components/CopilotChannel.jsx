@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { fetchCopilotStatus, runCopilotAction } from "../api.js";
 import { copilotIdentity, discoveredRoutes, discoveryDeadline, matchesDiscoveredRoutes, selectableModels } from "../copilot.js";
-import { UnresolvedBindings, confirmModelDeletion, deleteModels, modelsBoundTo } from "./ChannelModels.jsx";
+import { BoundMappingNotice, MappingPublication, UnresolvedBindings, modelsBoundTo } from "./ChannelModels.jsx";
 import { Field } from "./ui.jsx";
 
 const verificationUri = "https://github.com/login/device";
@@ -35,7 +35,7 @@ function safeErrorCode(value) {
   return typeof value === "string" && /^[A-Z][A-Z_0-9]{0,80}$/.test(value) ? value : "";
 }
 
-function DiscoveryPicker({ up, definitions, snapshot, allowed, boundModels, edit, removeRow, onOpenModel, t }) {
+function DiscoveryPicker({ up, definitions, snapshot, allowed, boundModels, edit, removeRow, onOpenModel, onPublish, t }) {
   const [search, setSearch] = useState("");
   const [selectedOnly, setSelectedOnly] = useState(false);
   const [choices, setChoices] = useState(new Map());
@@ -86,14 +86,16 @@ function DiscoveryPicker({ up, definitions, snapshot, allowed, boundModels, edit
           : checked && !matchesDiscoveredRoutes(row, routes) ? t("copilot.routesChanged") : null}
           {model?.vendor && <> {model.vendor} ·</>}
           {model?.routes && <> {Object.entries(model.routes).map(([key, target]) => `${key} → ${target}`).join(" · ")}</>}</small></td>
-        <td>{row && !checked && <button type="button" className="ghost" onClick={() => removeRow(id)}>{t("entity.delete")}</button>}</td>
+        <td>{row && onPublish && <MappingPublication up={up} row={row} models={boundModels} onPublish={onPublish} onOpenModel={onOpenModel}
+          disabled={!matchesDiscoveredRoutes(row, routes)} t={t} />}
+          {row && !checked && <button type="button" className="ghost" onClick={() => removeRow(id)}>{t("entity.delete")}</button>}</td>
       </tr>;
     })}</tbody></table></div>}
     <UnresolvedBindings models={boundModels} channelId={up.channelId} rows={mappings} onOpenModel={onOpenModel} t={t} />
   </fieldset>;
 }
 
-export default function CopilotChannel({ up, saved, tickets, definitions, referenced, config, models = [], updateConfig, onEvidence, onOpenModel, section, t }) {
+export default function CopilotChannel({ up, saved, tickets, definitions, referenced, config, models = [], updateConfig, onEvidence, onOpenModel, onPublish, section, t }) {
   const identity = copilotIdentity(up);
   const profile = up.copilot?.authProfile;
   const credentialRef = up.auth?.credentialRef;
@@ -116,15 +118,11 @@ export default function CopilotChannel({ up, saved, tickets, definitions, refere
     const channel = next.upstreams?.find(item => copilotIdentity(item) === identity);
     if (channel) change(channel);
   });
+  const [blockedSource, setBlockedSource] = useState("");
   const removeRow = sourceModelId => {
-    const doomed = modelsBoundTo(models, up.channelId, [sourceModelId]);
-    if (!confirmModelDeletion(config || { models }, doomed, t)) return;
-    updateConfig(next => {
-      const channel = next.upstreams?.find(item => copilotIdentity(item) === identity);
-      if (!channel) return;
-      channel.modelMappings = channel.modelMappings.filter(entry => entry?.sourceModelId !== sourceModelId);
-      deleteModels(next, new Set(doomed.map(model => model.id)));
-    });
+    setBlockedSource(sourceModelId);
+    if (modelsBoundTo(models, up.channelId, [sourceModelId]).length) return;
+    edit(channel => { channel.modelMappings = channel.modelMappings.filter(entry => entry?.sourceModelId !== sourceModelId); });
   };
 
   async function run(action) {
@@ -271,7 +269,8 @@ export default function CopilotChannel({ up, saved, tickets, definitions, refere
       {error && !adminAuthRequired ? <p role="alert">{t("copilot.requestError")}</p> : null}
     </div> : null}
     <DiscoveryPicker up={up} definitions={definitions} snapshot={snapshot} allowed={allowed} boundModels={models} edit={edit}
-      removeRow={removeRow} onOpenModel={onOpenModel} t={t} />
+      removeRow={removeRow} onOpenModel={onOpenModel} onPublish={onPublish} t={t} />
+    <BoundMappingNotice config={config || {}} models={modelsBoundTo(models, up.channelId, [blockedSource])} onOpenModel={onOpenModel} t={t} />
     </div>
   </fieldset>;
 }

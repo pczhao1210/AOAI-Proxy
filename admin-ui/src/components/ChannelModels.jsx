@@ -4,6 +4,7 @@ import { Field } from "./ui.jsx";
 import { newChannelId, parseList } from "../utils.js";
 import { copilotIdentity, isCopilotChannel, matchesDiscoveredRoutes } from "../copilot.js";
 import OpenAIChannelDiscovery, { canDiscoverOpenAIChannel } from "./OpenAIChannelDiscovery.jsx";
+import { publishedModel } from "../features/channels/publication.js";
 
 export function migrateChannel(config, index, channelId, capabilityView) {
   const up = config.upstreams[index];
@@ -65,12 +66,29 @@ export function modelsBoundTo(models, channelId, sources) {
   return models.filter(model => model.selectedBinding?.channelId === channelId && sources.includes(model.selectedBinding.sourceModelId));
 }
 
-export function confirmModelDeletion(config, models, t) {
-  if (!models.length) return true;
-  const references = models.flatMap(model => modelReferences(config, model).map(reference => `${model.id}: ${reference}`));
-  return window.confirm(t(references.length ? "channel.deleteCascadeRefs" : "channel.deleteCascade", undefined, {
-    models: models.map(model => model.id).join(", "), references: references.join(", ")
-  }));
+export function BoundMappingNotice({ config, models, onOpenModel, t }) {
+  if (!models.length) return null;
+  return <div role="alert" className="binding-warning">
+    <p>{t("publish.moveFirst")}</p>
+    {models.map(model => <p key={model.id}>
+      {onOpenModel ? <button type="button" className="table-link" onClick={() => onOpenModel(model.id)}>{model.id}</button> : model.id}
+      {" "}{modelReferences(config, model).join(" · ")}
+    </p>)}
+  </div>;
+}
+
+export function MappingPublication({ up, row, models, onPublish, onOpenModel, disabled, t }) {
+  const ref = { channelId: up.channelId, sourceModelId: row.sourceModelId };
+  const bound = models.filter(model => sameBinding(model.selectedBinding, ref));
+  const elsewhere = models.some(model => model.canonicalModelId === row.canonicalModelId);
+  return <div className="mapping-publication">
+    {bound.length ? bound.map(model => <button key={model.id} className="table-link" type="button" onClick={() => onOpenModel(model.id)}>{model.id}</button>)
+      : <span>{t(elsewhere ? "publish.elsewhere" : "channel.unexposed")}</span>}
+    <button className="ghost" type="button" disabled={disabled || up.status === "disabled"}
+      onClick={() => onPublish({ canonicalModelId: row.canonicalModelId, ref, alias: !!bound.length })}>
+      {t(!row.enabled ? "publish.enableSelect" : bound.length ? "publish.alias" : elsewhere ? "publish.switchOrAlias" : "publish.action")}
+    </button>
+  </div>;
 }
 
 export function UnresolvedBindings({ models, channelId, rows, onOpenModel, t }) {
@@ -85,7 +103,7 @@ export function UnresolvedBindings({ models, channelId, rows, onOpenModel, t }) 
   </div>;
 }
 
-function ChannelModelList({ up, definitions, commitRows, blocked, t }) {
+function ChannelModelList({ up, definitions, commitRows, blocked, onPublish, t }) {
   const optionsId = useId();
   const [text, setText] = useState("");
   const [error, setError] = useState("");
@@ -129,6 +147,14 @@ function ChannelModelList({ up, definitions, commitRows, blocked, t }) {
           }
         })) setText("");
       }}>{t("channel.addModels")}</button>
+      {onPublish && <button type="button" disabled={blocked || up.status === "disabled"} onClick={() => {
+        const ids = parseList(text);
+        if (ids.length > 1 || (ids.length && !catalogIds.has(ids[0]))) {
+          setError(t("publish.oneCard"));
+          return;
+        }
+        onPublish({ canonicalModelId: ids[0] });
+      }}>{t("publish.addAndPublish")}</button>}
       <button type="button" className="ghost" disabled={blocked || !rows.some(row => !row.enabled)} onClick={() => change(next => {
         next.forEach(row => { row.enabled = true; });
       })}>{t("channel.addMappedModels")}</button>
@@ -137,8 +163,10 @@ function ChannelModelList({ up, definitions, commitRows, blocked, t }) {
   </section>;
 }
 
-export function MappingEditor({ up, saved, index, config, capabilityView, definitions, updateConfig, drafts, setDrafts, onOpenModel, t }) {
+export function MappingEditor({ up, saved, index, config, capabilityView, definitions, updateConfig, drafts, setDrafts, onOpenModel, onPublish, t }) {
   const [migrationError, setMigrationError] = useState("");
+  const [blockedSources, setBlockedSources] = useState([]);
+  const [batch, setBatch] = useState([]);
   const [migrationId] = useState(newChannelId);
   const optionsId = useId();
   const id = up.channelId;
@@ -147,14 +175,11 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
   const models = config.models || [];
   const tableEditable = Array.isArray(rows) && rows.every(row => row && typeof row === "object" && !Array.isArray(row));
   const ids = new Set(definitions.map(card => card.id));
-  // Deleting rows also deletes the public models bound to them; other edits apply and flag broken bindings.
   const commitRows = (next, removedSources = []) => {
-    const doomed = modelsBoundTo(models, id, removedSources);
-    if (!confirmModelDeletion(config, doomed, t)) return false;
-    updateConfig(draftConfig => {
-      draftConfig.upstreams[index].modelMappings = next;
-      deleteModels(draftConfig, new Set(doomed.map(model => model.id)));
-    });
+    setBlockedSources(removedSources);
+    if (modelsBoundTo(models, id, removedSources).length) return false;
+    setBatch([]);
+    updateConfig(draftConfig => { draftConfig.upstreams[index].modelMappings = next; });
     return true;
   };
   const writeRows = change => {
@@ -185,6 +210,10 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
     }
     if (migrated) return <>
       <p className="muted">{t("channel.legacyEditHint")}</p>
+      <button type="button" className="ghost" disabled={!!drafts[migrationId]} onClick={() => updateConfig(next => {
+        next.models = migrated.models;
+        next.upstreams[index] = migrated.upstreams[index];
+      })}>{t("channel.migrate")}</button>
       <MappingEditor up={migrated.upstreams[index]} index={index} config={migrated} capabilityView={capabilityView}
         definitions={definitions} drafts={drafts} setDrafts={setDrafts} onOpenModel={onOpenModel} t={t}
         updateConfig={mutate => {
@@ -232,10 +261,11 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
     if (draft && draft.base !== JSON.stringify(rows)) issue = t("channel.stale");
   } catch (error) { issue = error.message; }
   return <div>
-    {tableEditable ? <ChannelModelList up={up} definitions={definitions} blocked={Boolean(draft)} commitRows={commitRows} t={t} /> : null}
+    {tableEditable ? <ChannelModelList up={up} definitions={definitions} blocked={Boolean(draft)} commitRows={commitRows} onPublish={onPublish} t={t} /> : null}
     <fieldset className="mapping-editor"><legend>{t("channel.mappings")}</legend>
     <p>{t("channel.mappingDirection")} <code>{id}</code></p>
     <UnresolvedBindings models={models} channelId={id} rows={rows} onOpenModel={onOpenModel} t={t} />
+    <BoundMappingNotice config={config} models={modelsBoundTo(models, id, blockedSources)} onOpenModel={onOpenModel} t={t} />
     <datalist id={optionsId}>{definitions.map(card => <option key={card.id} value={card.id} />)}</datalist>
     {draft ? <>
       <Field label={t("channel.json")}><textarea rows={9} value={draft.text} onChange={event => {
@@ -251,8 +281,11 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
       {tableEditable && canDiscoverOpenAIChannel(up, saved) &&
         <OpenAIChannelDiscovery up={up} saved={saved} definitions={definitions} updateConfig={updateConfig} t={t} />}
       {tableEditable && rows.length > 0 ? <div className="table-scroll"><table className="mapping-table">
-        <thead><tr><th>{t("channel.source")}</th><th>{t("channel.canonical")}</th><th>{t("channel.enabled")}</th><th>{t("ui.actions")}</th></tr></thead>
+        <thead><tr>{onPublish && <th>{t("publish.batch")}</th>}<th>{t("channel.source")}</th><th>{t("channel.canonical")}</th><th>{t("channel.enabled")}</th>{onPublish && <th>{t("channel.exposure")}</th>}<th>{t("ui.actions")}</th></tr></thead>
         <tbody>{rows.map((row, i) => <tr key={i}>
+        {onPublish && <td><input type="checkbox" aria-label={`${t("publish.batch")} ${row.sourceModelId}`}
+          disabled={!!issue || !row.enabled || up.status === "disabled" || models.some(m => m.canonicalModelId === row.canonicalModelId || m.id === row.canonicalModelId)}
+          checked={batch.includes(row)} onChange={e => setBatch(e.target.checked ? [...batch, row] : batch.filter(item => item !== row))} /></td>}
         <td><input list={optionsId} aria-label={`${t("channel.source")} ${i + 1}`} value={row.sourceModelId} onChange={e => {
           const value = e.target.value;
           writeRows(list => { list[i].sourceModelId = value; });
@@ -265,9 +298,12 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
           const checked = e.target.checked;
           writeRows(list => { list[i].enabled = checked; });
         }} /></td>
+        {onPublish && <td><MappingPublication up={up} row={row} models={models} onPublish={onPublish} onOpenModel={onOpenModel} disabled={!!issue} t={t} /></td>}
         <td><button type="button" className="ghost danger" onClick={() => deleteRow(i)}>{t("entity.delete", "Delete")}</button></td>
       </tr>)}</tbody></table></div> : tableEditable ? <p className="empty-state">{t("ui.noMappings")}</p> : null}
       <div className="toolbar-cluster">
+        {onPublish && <button type="button" disabled={!!issue || !batch.length || batch.some(row => !rows.includes(row))}
+          onClick={() => onPublish({ batch: true, selected: batch })}>{t("publish.batch")} ({batch.filter(row => rows.includes(row)).length})</button>}
         <button type="button" disabled={!tableEditable} onClick={() => writeRows(list => list.push({ sourceModelId: "", canonicalModelId: "", enabled: false }))}>{t("channel.addRow")}</button>
         {tableEditable && rows.length > 0 && <button type="button" className="ghost" onClick={() => {
           const enabled = !rows.every(row => row.enabled);
@@ -284,26 +320,27 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
 
 export function channelCandidates(upstreams, definitions, evidence) {
   const groups = new Map();
-  const ids = new Set(definitions.map(card => card.id));
+  const cards = new Map(definitions.map(card => [card.id, card]));
   for (const up of upstreams) {
     if (!Array.isArray(up.modelMappings)) continue;
     const copilot = isCopilotChannel(up);
     const discovered = copilot && evidence?.get(copilotIdentity(up));
     let issue = "";
-    try { validateMappingRows(up.modelMappings, "modelMappings", ids); } catch (error) { issue = error.message; }
+    try { validateMappingRows(up.modelMappings, "modelMappings", cards); } catch (error) { issue = error.message; }
     for (const row of up.modelMappings) {
       if (!row?.canonicalModelId) continue;
       const list = groups.get(row.canonicalModelId) || [];
-      list.push({ ref: { channelId: up.channelId, sourceModelId: row.sourceModelId },
-        label: `${up.name} → ${row.sourceModelId}`, issue, available: !issue && row.enabled && up.status !== "disabled"
-          && (!copilot || matchesDiscoveredRoutes(row, discovered?.get(row.sourceModelId))) });
+      const selectable = !!up.channelId && !issue && up.status !== "disabled"
+        && (!copilot || matchesDiscoveredRoutes(row, discovered?.get(row.sourceModelId)));
+      list.push({ ref: { channelId: up.channelId, sourceModelId: row.sourceModelId }, up, row, card: cards.get(row.canonicalModelId),
+        label: `${up.name} → ${row.sourceModelId}`, issue, available: selectable && row.enabled, canEnable: selectable && !row.enabled });
       groups.set(row.canonicalModelId, list);
     }
   }
   return groups;
 }
 
-export function BindingSelect({ choices, value, onChange, t }) {
+export function BindingSelect({ choices, value, onChange, required = false, t }) {
   const key = ref => JSON.stringify([ref.channelId, ref.sourceModelId]);
   const missing = value && !choices.some(choice => key(choice.ref) === key(value));
   return <Field label={t("channel.binding")}><select value={value ? key(value) : ""} onChange={e => {
@@ -313,7 +350,7 @@ export function BindingSelect({ choices, value, onChange, t }) {
     }
     const choice = choices.find(c => key(c.ref) === e.target.value);
     if (choice?.available) onChange(choice.ref);
-  }}><option value="">—</option>
+  }}><option value="" disabled={required}>—</option>
     {missing ? <option value={key(value)} disabled>{`${value.channelId} → ${value.sourceModelId} (${t("channel.unavailable")})`}</option> : null}
     {choices.map((choice, i) => <option key={i} value={key(choice.ref)} disabled={!choice.available}>
       {choice.label}{!choice.available && ` (${choice.issue || t("channel.unavailable")})`}
@@ -321,9 +358,15 @@ export function BindingSelect({ choices, value, onChange, t }) {
   </select></Field>;
 }
 
-export function ExposurePicker({ groups, models, search, updateConfig, t }) {
-  const [selections, setSelections] = useState(new Map());
-  const [filter, setFilter] = useState("all");
+export function ExposurePicker({ groups, models, search, updateConfig, initialRows = [], initialFilter = "all", channelId, t }) {
+  const [selections, setSelections] = useState(() => {
+    const entries = new Map();
+    for (const { canonicalModelId, sourceModelId } of initialRows) {
+      entries.set(canonicalModelId, { selected: true, ref: entries.has(canonicalModelId) ? null : { channelId, sourceModelId } });
+    }
+    return entries;
+  });
+  const [filter, setFilter] = useState(initialFilter);
   const pending = [];
   const removals = new Set();
   const rows = [];
@@ -332,12 +375,14 @@ export function ExposurePicker({ groups, models, search, updateConfig, t }) {
     const available = choices.filter(c => c.available);
     const entry = selections.get(canonicalModelId);
     const ref = Object.hasOwn(entry || {}, "ref") ? entry.ref : available.length === 1 ? available[0].ref : null;
-    const valid = ref && available.some(c => sameBinding(c.ref, ref));
-    if (!exposed.length && entry?.selected) pending.push({ id: canonicalModelId, canonicalModelId, selectedBinding: valid ? ref : null });
-    const removable = exposed.every(m => m.selectedBinding && !Object.values(m.clientCompatibility || {}).some(Boolean));
+    const valid = ref && available.find(c => sameBinding(c.ref, ref));
+    if (!exposed.length && entry?.selected) pending.push(valid ? publishedModel(valid.card, ref, valid.row)
+      : { id: canonicalModelId, canonicalModelId, selectedBinding: null });
+    const removable = !channelId && exposed.length === 1 && exposed[0].canonicalModelId === canonicalModelId
+      && exposed[0].selectedBinding && !Object.values(exposed[0].clientCompatibility || {}).some(Boolean);
     if (removable && entry?.selected === false) exposed.forEach(m => removals.add(m.id));
     if (filter === "exposed" && !exposed.length || filter === "unexposed" && exposed.length || filter === "unavailable" && available.length) continue;
-    if (search && ![canonicalModelId, ...choices.map(c => c.label)].some(text => text.toLowerCase().includes(search))) continue;
+    if (search && ![canonicalModelId, ...exposed.map(m => m.id), ...choices.map(c => c.label)].some(text => text.toLowerCase().includes(search.toLowerCase()))) continue;
     function select(patch) {
       setSelections(prev => new Map(prev).set(canonicalModelId, { ...prev.get(canonicalModelId), ...patch }));
     }
@@ -345,24 +390,26 @@ export function ExposurePicker({ groups, models, search, updateConfig, t }) {
       <label><input type="checkbox" disabled={exposed.length ? !removable : !available.length}
         checked={entry?.selected ?? !!exposed.length} onChange={e => select({ selected: e.target.checked, ref })} /> {canonicalModelId}
         {exposed.length > 0 && ` (${exposed.map(m => m.id).join(", ")})`}</label>
-      {exposed.length ? <small>{choices.map(choice => choice.label).join(" · ")}</small> : available.length === 1
+      {exposed.length ? <small>{choices.map(choice => choice.label).join(" · ")}</small> : available.length === 1 && valid
         ? <p className="exposure-binding-note"><strong>{t("ui.onlyAvailableBinding")}</strong> {available[0].label}</p>
         : <div className="exposure-binding-select">
           <BindingSelect choices={choices} value={ref} onChange={newRef => select({ ref: newRef })} t={t} />
           {entry?.selected && !valid ? <small role="alert">{t("ui.exposureBindingRequired")}</small> : null}
+          {entry?.selected && !available.length && <button type="button" className="ghost" onClick={() => select({ selected: false })}>{t("common.cancel")}</button>}
         </div>}
     </div>);
   }
-  if (!groups.size) return null;
+  if (!groups.size) return <p className="empty-state">{t("ui.noMappings")}</p>;
   return <fieldset className="exposure-batch"><legend>{t("ui.exposureBatch")}</legend>
     <p className="muted">{t("ui.exposureBatchHint")}</p>
     <Field label={t("channel.filter")}><select value={filter} onChange={e => setFilter(e.target.value)}>
       {["all", "exposed", "unexposed", "unavailable"].map(v => <option key={v} value={v}>{t(v === "all" ? "keys.summary.all" : `channel.${v}`)}</option>)}
     </select></Field>
-    {rows}
+    {rows.length ? rows : <p>{t("ui.noRows")}</p>}
+    {pending.map(model => <p key={model.id}>+ {model.id} · {groups.get(model.id).find(c => sameBinding(c.ref, model.selectedBinding))?.label || t("ui.exposureBindingRequired")}</p>)}
+    {[...removals].map(id => <p key={id}>− {id}</p>)}
     <button type="button" disabled={(!pending.length && !removals.size) || pending.some(m => !m.selectedBinding)} onClick={() => {
-      updateConfig(next => { next.models = [...next.models.filter(m => !removals.has(m.id)), ...pending]; });
-      setSelections(new Map());
+      if (updateConfig(next => { next.models = [...(next.models || []).filter(m => !removals.has(m.id)), ...pending]; }) !== false) setSelections(new Map());
     }}>{t("channel.publish")} (+{pending.length} / −{removals.size})</button>
   </fieldset>;
 }

@@ -4,6 +4,7 @@ import { BindingSelect, channelCandidates, ExposurePicker, MappingEditor } from 
 import CopilotChannel from "./CopilotChannel.jsx";
 import { copilotIdentity, isCopilotChannel } from "../copilot.js";
 import { channelProviders, renameChannel } from "../features/channels/providers.js";
+import { switchBinding } from "../features/channels/publication.js";
 import {
   applyPricingTemplateToModel,
   findPricingTemplateByHint,
@@ -63,7 +64,7 @@ function syncModelUpstreams(next, modelIndex, previousUpstream) {
 export default function RoutingTab({
   editor, evidence,
   config, loadedConfig, copilotOperations, pricingLibrary, capabilityView, capabilitiesLoading, capabilitiesError, capabilityPreview, capabilityFallbackModels = [],
-  updateConfig, addUpstream, addModel, addBlankModel, mappingDrafts = {}, setMappingDrafts, onEditKey, onOpenModel, t
+  updateConfig, addUpstream, addModel, addBlankModel, mappingDrafts = {}, setMappingDrafts, onEditKey, onOpenModel, onPublish, t
 }) {
   const [search, setSearch] = useState("");
   const [copilotEvidence, setCopilotEvidence] = useState(new Map());
@@ -186,7 +187,7 @@ export default function RoutingTab({
                   <div className="form-grid compact">
                     <Field label={t("field.name", "Name")}><input value={item.name || ""} onChange={(event) =>
                       updateConfig(next => renameChannel(next, index, event.target.value))} /></Field>
-                    <Field label={t("field.provider", "Provider")}><select disabled={copilot} value={item.provider || "azure-openai"} onChange={(event) => {
+                    <Field label={t("field.provider", "Provider")}><select disabled={copilot || editor?.newChannel} value={item.provider || "azure-openai"} onChange={(event) => {
                       const provider = event.target.value;
                       if (provider.trim().toLowerCase() !== "github-copilot") updateConfig(next => { next.upstreams[index].provider = provider; });
                     }}>
@@ -232,9 +233,9 @@ export default function RoutingTab({
                     saved={loadedConfig?.upstreams?.find(up => item.channelId === up.channelId)}
                     referenced={[...new Set([...models, ...(loadedConfig?.models || [])]
                       .filter(m => m.selectedBinding?.channelId === item.channelId).map(m => m.id))]}
-                    config={config} models={models} updateConfig={updateConfig} onEvidence={onEvidence} onOpenModel={onOpenModel} t={t} /> :
+                    config={config} models={models} updateConfig={updateConfig} onEvidence={onEvidence} onOpenModel={onOpenModel} onPublish={onPublish} t={t} /> :
                     <MappingEditor up={item} saved={loadedConfig?.upstreams?.find(up => item.channelId === up.channelId)}
-                      index={index} config={config} capabilityView={capabilityView} onOpenModel={onOpenModel}
+                      index={index} config={config} capabilityView={capabilityView} onOpenModel={onOpenModel} onPublish={item.channelId ? onPublish : undefined}
                       definitions={mappingDefinitions} updateConfig={updateConfig} drafts={mappingDrafts} setDrafts={setMappingDrafts} t={t} />}
                   </div>
                 </EntityCard>
@@ -293,13 +294,12 @@ export default function RoutingTab({
                       hint={t("routing.hint.proxyModelId", "Clients send this value in the model field when calling the proxy.")}
                     ><input value={item.id || ""} onChange={(event) => updateConfig((next) => { next.models[index].id = event.target.value; if (!binding) autoMatchTemplate(next, index); })} /></Field>
                     <Field label={t("field.displayName", "Display Name")}><input value={item.displayName || ""} onChange={(event) => updateConfig((next) => { next.models[index].displayName = event.target.value; })} /></Field>
-                    {binding ? <BindingSelect choices={choices} value={binding} onChange={ref => updateConfig(next => {
-                      const model = next.models[index];
-                      model.selectedBinding = ref;
-                      delete model.confirmedRouteBinding;
-                      delete model.clientNativeRoute;
-                      delete model.clientConversion;
-                    })} t={t} /> : <><Field label={t("routing.template.field", "Template")}>
+                    {binding ? onPublish ? <Field label={t("channel.binding")}>
+                      <button type="button" className="ghost" onClick={() => onPublish({ canonicalModelId: item.canonicalModelId, modelId: item.id })}>
+                        {choices.find(c => c.ref.channelId === binding.channelId && c.ref.sourceModelId === binding.sourceModelId)?.label
+                          || `${binding.channelId} → ${binding.sourceModelId}`} · {t("publish.switch")}
+                      </button>
+                    </Field> : <BindingSelect required choices={choices} value={binding} onChange={ref => updateConfig(next => switchBinding(next.models[index], ref))} t={t} /> : <><Field label={t("routing.template.field", "Template")}>
                       <select
                         value={matchedTemplate?.id || ""}
                         onChange={(event) => updateConfig((next) => {

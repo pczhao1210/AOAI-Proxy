@@ -1457,49 +1457,6 @@ th {
   line-height: 1.45;
 }
 
-.template-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
-}
-
-.template-option {
-  display: flex;
-  flex-direction: column;
-  gap: 0.55rem;
-  width: 100%;
-  padding: 1rem;
-  border-radius: 18px;
-  text-align: left;
-  background: var(--surface-raised);
-  border: 1px solid var(--line);
-  color: var(--ink);
-  box-shadow: none;
-}
-
-.template-option:hover {
-  background: color-mix(in srgb, var(--info), transparent 85%);
-  box-shadow: none;
-}
-
-.template-option.selected {
-  border-color: color-mix(in srgb, var(--info), transparent 85%);
-  background: color-mix(in srgb, var(--info), transparent 85%);
-}
-
-.template-option-head,
-.template-option-meta {
-  display: flex;
-  gap: 0.75rem;
-  flex-wrap: wrap;
-  justify-content: space-between;
-}
-
-.template-option-head span,
-.template-option-meta span {
-  color: var(--muted);
-}
-
 .badge-row {
   display: flex;
   flex-wrap: wrap;
