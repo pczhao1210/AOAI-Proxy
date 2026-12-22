@@ -1,0 +1,60 @@
+{
+  "id": "muse-ember-1.1",
+  "displayName": "Muse Ember 1.1",
+  "provider": "meta",
+  "family": "muse",
+  "modelVersion": "1",
+  "status": "preview",
+  "contextWindow": 1048576,
+  "maxOutputTokens": 128000,
+  "interfaces": ["chat/completions", "responses"],
+  "defaultInterface": "responses",
+  "inputModalities": ["text", "image"],
+  "outputModalities": ["text"],
+  "capabilities": ["reasoning", "vision", "function-calling", "json-output", "structured-outputs"],
+  "protocolProfiles": {
+    "chat/completions": {
+      "reasoning": {
+        "parameter": "reasoning_effort",
+        "levels": ["minimal", "low", "medium", "high", "xhigh", "max"],
+        "default": "max",
+        "validation": "passthrough"
+      }
+    },
+    "responses": {
+      "reasoning": {
+        "parameter": "reasoning.effort",
+        "levels": ["minimal", "low", "medium", "high", "xhigh", "max"],
+        "default": "max",
+        "validation": "passthrough"
+      }
+    }
+  },
+  "pricing": {
+    "currency": "USD",
+    "billingUnit": "1M tokens",
+    "sourceType": "meta-official",
+    "status": "published",
+    "inputPer1mTokens": 0.07,
+    "cachedInputPer1mTokens": 0.002,
+    "outputPer1mTokens": 0.35
+  },
+  "proxyTemplate": {},
+  "sources": {
+    "capabilities": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners#meta",
+    "limits": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners#meta",
+    "hosting": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners#region-availability-by-deployment-type",
+    "publisher": "https://dev.meta.ai/docs/muse-ember",
+    "reasoning": "https://dev.meta.ai/docs/reasoning",
+    "pricing": "https://dev.meta.ai/docs/pricing-rate-limits",
+    "azurePricing": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/announcing-availability-of-muse-models-from-meta-in-microsoft-foundry/4582214"
+  },
+  "notes": [
+    "Microsoft Foundry lists muse-ember-1.1 version 1 as a public-preview Meta partner model (Global Standard) with Chat Completions and Responses, text and image input, text output, a 1,048,576-token context window and up to 128,000 output tokens. Meta's own API additionally accepts video, audio and PDF input and a Messages endpoint; those are not Foundry facts and are not declared here.",
+    "Foundry documents that Chat Completions requires stream=true for all Muse models and that tool calling is Responses-only, one call at a time; JSON object and strict JSON schema response formats are documented for Responses. defaultInterface is responses, and native Chat requests are left to the upstream to accept or reject rather than rerouted.",
+    "Reasoning parameter paths, the minimal through max levels and the omitted-effort default of max come from Meta's exact-model and reasoning documentation; Foundry does not publish separate values. none is rejected by Meta. Reasoning tokens bill as output, logprobs are unsupported, and Chat cannot carry reasoning across turns while Responses supports encrypted reasoning replay.",
+    "Pricing uses Meta's published direct rates (USD 0.07 input, 0.002 cached input, 0.35 output per 1M tokens). Microsoft's 2026-12-18 launch post repeats the input/output rates as direct Meta pricing, but the Azure Retail Prices API had no Muse inference meter when checked, so the Marketplace invoice charge and cached-input discount are not confirmed Azure tariffs. Meta's web-search tool fee is not represented.",
+    "maxInputTokens is not published and is not inferred from contextWindow. modelVersion records the Foundry deployment version 1, not a release date.",
+    "Foundry positions Ember 1.1 for repeatable subtasks and extraction. Meta's own API publishes a 524,288-token output ceiling; Foundry's 128,000-token output limit is the selected deployment value and is not replaced by the Meta figure."
+  ]
+}

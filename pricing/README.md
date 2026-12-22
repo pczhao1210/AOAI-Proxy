@@ -288,8 +288,49 @@ native interfaces; its prices are commercial Azure Global Standard meters.
 On a Copilot binding, only that channel's discovered routes and explicit
 mapping price apply, not the Foundry default or rate.
 
+#### 2026-12-21 catalog additions
+
+- [Claude Opus 5.6](claude-opus-5-6.json) and
+  [Claude Sonnet 5.6](claude-sonnet-5-6.json) use native Messages, 1M context
+  and 128K output. Foundry offers Opus 5.6 only on Anthropic infrastructure;
+  Sonnet 5.6 is GA on both Azure and Anthropic hosting. Adaptive thinking is
+  always on and both default to `medium` effort. Sonnet 5.6 rejects
+  `between_tools`, unlike Sonnet 5.5. Rates are Anthropic's exact-model table
+  (Opus **4/0.20/5/8/20**, Sonnet **2/0.10/2.50/4/10** USD per 1M input, cache
+  read, 5m/1h cache write and output tokens). Opus 5.6 requires Anthropic's
+  30-day retention unless the organization is ZDR-approved.
+- [Muse Wonder 1.0](muse-wonder-1.0.json), [Muse Spark 1.3](muse-spark-1.3.json)
+  and [Muse Ember 1.1](muse-ember-1.1.json) are Meta partner models in Foundry
+  public preview (version 1, Global Standard). Foundry publishes Chat
+  Completions and Responses, text/image input, 1,048,576 context and 128K
+  output. Chat Completions requires `stream: true`, and tool calling is
+  Responses-only, so `defaultInterface` is `responses`. The template does not
+  reroute Chat. Reasoning levels `minimal` through `max` and defaults (Wonder
+  and Ember `max`, Spark `high`) come from Meta's API documentation.
+- Muse prices are Meta direct rates, repeated by Microsoft's launch post for
+  input/output. Azure Retail Prices API had no Muse inference meter when
+  checked, so they are not confirmed Azure Marketplace charges. Meta API-only
+  video/audio/PDF input, its Messages endpoint and Ember's 512K output limit
+  are not used as Foundry facts.
+
+Lifecycle review on the same date found no active card that meets the archive
+criterion. The current Azure schedule and Fireworks roster list no active card
+as retired, Deprecated or Legacy. `o1-mini` and the GPT-4o audio and Realtime
+preview cards appear in neither Microsoft's current schedule nor its retired
+list. They stay active until a provider retirement is confirmed. Upcoming
+dates include FLUX.2 (2027-01-20), Azure GPT Realtime 2 (2027-01-20), Claude Opus 4.6 (2027-02-02),
+Grok 4 and Llama 4 Maverick (2027-02-03), GPT-5/GPT-5 Nano (2027-02-09) and
+Claude Sonnet 4.6 (2027-02-10).
+
 #### November–December 2026 catalog additions
 
+- [GPT Image 2.6 Flare](gpt-image-2.6-flare.json) favors fast iteration;
+  [GPT Image 2.6 Sunburst](gpt-image-2.6-sunburst.json) favors detail and
+  consistency across edits. Both use Azure Global Standard (GA, version
+  `2026-11-04`) with separate text and image token rates. The `openai-image`
+  template routes generation only. It passes `complexity` through independently
+  of `quality`. The Foundry listings do not yet support SVG/GIF output or
+  markup-guided edits, despite the launch post's SVG and markup examples.
 - [GPT-6.3 Astra](gpt-6.3-astra.json) uses the public OpenAI API. The
   [Foundry entry](https://ai.azure.com/catalog/models/gpt-6.3-astra) lists a
   revision but says testing is ongoing. Bind the model to `https://api.openai.com`

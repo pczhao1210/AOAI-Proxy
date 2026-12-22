@@ -165,6 +165,8 @@ test("Azure image prices preserve separate media channels, missing text output a
   for (const [file, text, image, output, cachedText, cachedImage] of [
     ["gpt-image-2.5-flare", 5, 8, 30, 1.25, 2],
     ["gpt-image-2.5-sunburst", 5, 8, 30, 1.25, 2],
+    ["gpt-image-2.6-flare", 5, 8, 30, 1.25, 2],
+    ["gpt-image-2.6-sunburst", 5, 8, 30, 1.25, 2],
     ["gpt-image-2", 5, 8, 30, 1.25, 2],
     ["mai-image-2.6", 5, 8, 38, undefined, undefined],
     ["mai-image-2.6-flash", 1.75, 2.5, 19, undefined, undefined],

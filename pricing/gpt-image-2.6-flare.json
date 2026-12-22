@@ -1,0 +1,61 @@
+{
+  "id": "gpt-image-2.6-flare",
+  "displayName": "GPT-Image-2.6-Flare",
+  "provider": "azure-openai",
+  "family": "gpt-image",
+  "modelVersion": "2026-11-04",
+  "status": "ga",
+  "interfaces": ["images/generations"],
+  "defaultInterface": "images/generations",
+  "inputModalities": ["text", "image"],
+  "outputModalities": ["image"],
+  "capabilities": ["vision", "image-generation", "image-editing"],
+  "protocolProfiles": {
+    "images/generations": {
+      "request": {
+        "transport": "azure-deployment",
+        "removeModel": true,
+        "qualityAliases": {
+          "standard": "medium",
+          "hd": "high"
+        }
+      }
+    }
+  },
+  "pricing": {
+    "currency": "USD",
+    "billingUnit": "1M tokens",
+    "sourceType": "azure-retail-prices-api",
+    "status": "published",
+    "deploymentType": "global-standard",
+    "inputPer1mTokens": 5,
+    "cachedInputPer1mTokens": 1.25,
+    "channels": {
+      "image": {
+        "inputPer1mTokens": 8,
+        "cachedInputPer1mTokens": 2,
+        "outputPer1mTokens": 30
+      }
+    }
+  },
+  "pricingCatalogEntry": null,
+  "proxyTemplate": {
+    "routes": {
+      "*": "openai-image"
+    }
+  },
+  "sources": {
+    "capabilities": "https://ai.azure.com/catalog/models/gpt-image-2.6-flare?publisher=openai",
+    "version": "https://ai.azure.com/catalog/models/gpt-image-2.6-flare?publisher=openai",
+    "parameters": "https://developers.openai.com/api/docs/guides/image-generation#gpt-image-26",
+    "pricing": "https://prices.azure.com/api/retail/prices",
+    "azurePricing": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/introducing-gpt-image-2-6-flare-and-sunburst-in-microsoft-foundry/4582107"
+  },
+  "notes": [
+    "Flare favors fast iteration. The model supports generation and editing; the Azure deployment template exposes images/generations only, not multipart images/edits.",
+    "OpenAI documents complexity (low, medium, high; default high) separately from quality (low, medium, high, xhigh, max, auto; default auto). These are publisher defaults, not proxy-injected parameters.",
+    "Despite the launch post's SVG and markup examples, the Foundry catalog lists SVG and GIF output and markup-guided edits as unavailable on Azure.",
+    "contextWindow, maxInputTokens and maxOutputTokens are not published in the Foundry or OpenAI model listings. Image dimensions are not token limits.",
+    "Verified 2026-12-22 against Azure OpenAI Media Global consumption meters prefixed Image-2.6-flare. Text output is not applicable; pricingCatalogEntry is null to keep image rates out of scalar text billing."
+  ]
+}

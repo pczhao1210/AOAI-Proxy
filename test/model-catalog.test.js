@@ -355,6 +355,65 @@ test("Kimi K3.1 Pro imports Azure-direct routing, published pricing and explicit
   assert.ok(Math.abs(cost.amount - (800 * 2.3 + 200 * 0.23 + 100 * 11.5) / 1e6) < 1e-12);
 });
 
+test("Claude 5.6 cards keep Foundry hosting choices and adaptive-only thinking with medium effort", () => {
+  const byId = new Map(listPricingDefinitions().map(card => [card.id, card]));
+  for (const [id, hostingModes, defaultHostingMode] of [
+    ["claude-opus-5-6", ["anthropic"], "anthropic"],
+    ["claude-sonnet-5-6", ["azure", "anthropic"], "azure"]
+  ]) {
+    const card = byId.get(id);
+    assert.ok(card, id);
+    assert.equal(card.modelVersion, "2026-12-21", id);
+    assert.equal(card.status, "ga", id);
+    assert.deepEqual(card.hostingModes, hostingModes, id);
+    assert.equal(card.defaultHostingMode, defaultHostingMode, id);
+    assert.deepEqual(card.interfaces, ["messages"], id);
+    const { thinking, reasoning } = card.protocolProfiles.messages;
+    assert.deepEqual([thinking.parameter, thinking.types, thinking.default], ["thinking.type", ["adaptive"], "adaptive"], id);
+    assert.deepEqual([reasoning.parameter, reasoning.levels, reasoning.default],
+      ["output_config.effort", ["low", "medium", "high", "xhigh", "max"], "medium"], id);
+    const model = buildModelFromPricingTemplate(card, "anthropic", { models: [] });
+    assert.equal(model.targetModel, id);
+    const descriptor = resolveModelDescriptor(model.id, compileModelCatalog({ upstreams: config.upstreams, models: [model] }));
+    assert.deepEqual(descriptor.tokenLimits, { contextWindow: 1000000, maxInputTokens: null, maxOutputTokens: 128000 }, id);
+  }
+});
+
+test("Muse cards import Foundry limits, Responses-first interfaces and Meta reasoning defaults", () => {
+  const byId = new Map(listPricingDefinitions().map(card => [card.id, card]));
+  for (const [id, defaultEffort, input, cached, output] of [
+    ["muse-wonder-1.0", "max", 4, 0.2, 20],
+    ["muse-spark-1.3", "high", 1.25, 0.15, 4.25],
+    ["muse-ember-1.1", "max", 0.07, 0.002, 0.35]
+  ]) {
+    const card = byId.get(id);
+    assert.ok(card, id);
+    assert.equal(card.provider, "meta", id);
+    assert.equal(card.status, "preview", id);
+    assert.deepEqual(card.interfaces, ["chat/completions", "responses"], id);
+    assert.equal(card.defaultInterface, "responses", id);
+    assert.deepEqual(card.inputModalities, ["text", "image"], id);
+    assert.equal(card.pricing.sourceType, "meta-official", id);
+    const model = buildModelFromPricingTemplate(card, "azure", { models: [] });
+    assert.equal(model.targetModel, id);
+    assert.deepEqual(model.routes, {}, id);
+    const descriptor = resolveModelDescriptor(model.id, compileModelCatalog({ upstreams: config.upstreams, models: [model] }));
+    assert.deepEqual(descriptor.tokenLimits, { contextWindow: 1048576, maxInputTokens: null, maxOutputTokens: 128000 }, id);
+    for (const [protocol, parameter] of [["chat/completions", "reasoning_effort"], ["responses", "reasoning.effort"]]) {
+      const reasoning = getDescriptorProtocolProfile(descriptor, protocol).reasoning;
+      assert.deepEqual([reasoning.parameter, reasoning.levels, reasoning.default, reasoning.validation],
+        [parameter, ["minimal", "low", "medium", "high", "xhigh", "max"], defaultEffort, "passthrough"], `${id} ${protocol}`);
+      const plan = resolveRoutePlan({ routeKey: protocol, model, upstream: config.upstreams[0], descriptor });
+      assert.equal(plan.backendRouteKey, protocol, `${id} ${protocol}`);
+    }
+    const cost = calculateTokenCost(compilePricingPolicy(getModelCardPricing(card)), {
+      input_tokens: 1000, input_tokens_details: { cached_tokens: 200 }, output_tokens: 100
+    }, { backendProtocol: "responses" });
+    assert.equal(cost.costStatus, "priced", id);
+    assert.ok(Math.abs(cost.amount - (800 * input + 200 * cached + 100 * output) / 1e6) < 1e-12, id);
+  }
+});
+
 test("Fireworks fallback cards preserve explicit deployment targets and price provenance", () => {
   for (const definition of listPricingDefinitions().filter(card => card.provider === "fireworks-ai")) {
     assert.match(definition.proxyTemplate?.targetModel, /^(?:FW-[\w.-]+|accounts\/fireworks\/models\/[\w.-]+)$/, definition.id);
@@ -657,7 +716,9 @@ test("Claude cards use published cache-read and TTL-write prices without partial
     ["claude-opus-5", 5, 0.5, 6.25, 10, 25],
     ["claude-sonnet-4-6", 3, 0.3, 3.75, 6, 15],
     ["claude-sonnet-5", 2, 0.2, 2.5, 4, 10],
-    ["claude-sonnet-5-5", 2, 0.1, 2.5, 4, 10]
+    ["claude-sonnet-5-5", 2, 0.1, 2.5, 4, 10],
+    ["claude-opus-5-6", 4, 0.2, 5, 8, 20],
+    ["claude-sonnet-5-6", 2, 0.1, 2.5, 4, 10]
   ]) {
     const card = byId.get(id);
     assert.deepEqual([
@@ -752,6 +813,8 @@ test("all active cards with unresolved token limits are explicitly reviewed", ()
     "gpt-4o-transcribe-diarize",
     "gpt-image-2.5-flare",
     "gpt-image-2.5-sunburst",
+    "gpt-image-2.6-flare",
+    "gpt-image-2.6-sunburst",
     "gpt-image-2",
     "gpt-realtime-translate",
     "gpt-realtime-whisper",
@@ -846,6 +909,8 @@ test("new image model cards preserve deployment identities and native request pa
   const expectedModels = [
     ["gpt-image-2.5-flare", "gpt-image-2.5-flare", "2026-09-09", "ga"],
     ["gpt-image-2.5-sunburst", "gpt-image-2.5-sunburst", "2026-09-09", "ga"],
+    ["gpt-image-2.6-flare", "gpt-image-2.6-flare", "2026-11-04", "ga"],
+    ["gpt-image-2.6-sunburst", "gpt-image-2.6-sunburst", "2026-11-04", "ga"],
     ["mai-image-2.6", "MAI-Image-2.6", "2026-07-31", "preview"],
     ["mai-image-2.6-flash", "MAI-Image-2.6-Flash", "2026-07-31", "preview"],
     ["mai-image-2.7", "MAI-Image-2.7", "2026-11-02", "preview"],
@@ -891,6 +956,28 @@ test("new image model cards preserve deployment identities and native request pa
     }
     assert.deepEqual(prepared, expectedBody, id);
     assert.deepEqual(body, originalBody, `${id}: caller body must not be mutated`);
+  }
+});
+
+test("GPT Image 2.6 imports resolve Azure deployments and keep complexity independent of quality", () => {
+  const cards = listPricingDefinitions();
+  for (const id of ["gpt-image-2.6-flare", "gpt-image-2.6-sunburst"]) {
+    const card = cards.find((entry) => entry.id === id);
+    const upstream = buildUpstreamFromPricingTemplate(card, "azure");
+    upstream.baseUrl = "https://example.openai.azure.com";
+    const model = buildModelFromPricingTemplate(card, upstream.name, { models: [] });
+    const imported = { upstreams: [upstream], models: [model] };
+    const snapshot = compileModelCatalog(imported, cards);
+    assert.deepEqual(getConfiguredModelBindingIssues(imported, snapshot), [], id);
+    const descriptor = resolveModelDescriptor(model.id, snapshot);
+    assert.deepEqual(descriptor.capabilities, ["vision", "image-generation", "image-editing"], id);
+    const plan = resolveRoutePlan({ routeKey: "images/generations", model, upstream, descriptor });
+    assert.equal(plan.targetUrl,
+      `https://example.openai.azure.com/openai/deployments/${id}/images/generations?api-version=2025-04-01-preview`);
+    assert.deepEqual(prepareImageGenerationRequest({
+      ...plan, model, descriptor,
+      body: { model: id, prompt: "A poster", quality: "hd", complexity: "low" }
+    }), { prompt: "A poster", quality: "high", complexity: "low" }, id);
   }
 });
 

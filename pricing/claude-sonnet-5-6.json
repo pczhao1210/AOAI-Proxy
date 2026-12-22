@@ -1,0 +1,67 @@
+{
+  "id": "claude-sonnet-5-6",
+  "displayName": "Claude Sonnet 5.6",
+  "provider": "anthropic",
+  "family": "claude-5",
+  "modelVersion": "2026-12-21",
+  "status": "ga",
+  "contextWindow": 1000000,
+  "maxOutputTokens": 128000,
+  "hostingModes": ["azure", "anthropic"],
+  "defaultHostingMode": "azure",
+  "interfacesByHostingMode": {
+    "azure": ["messages"],
+    "anthropic": ["messages"]
+  },
+  "interfaces": ["messages"],
+  "defaultInterface": "messages",
+  "inputModalities": ["text", "image"],
+  "outputModalities": ["text"],
+  "capabilities": ["reasoning", "vision", "function-calling"],
+  "protocolProfiles": {
+    "messages": {
+      "thinking": {
+        "parameter": "thinking.type",
+        "types": ["adaptive"],
+        "default": "adaptive",
+        "validation": "passthrough"
+      },
+      "reasoning": {
+        "parameter": "output_config.effort",
+        "levels": ["low", "medium", "high", "xhigh", "max"],
+        "default": "medium",
+        "validation": "passthrough"
+      }
+    }
+  },
+  "pricing": {
+    "currency": "USD",
+    "billingUnit": "1M tokens",
+    "sourceType": "anthropic-official",
+    "status": "published",
+    "inputPer1mTokens": 2,
+    "cachedInputPer1mTokens": 0.1,
+    "cacheWrite5mPer1mTokens": 2.5,
+    "cacheWrite1hPer1mTokens": 4,
+    "outputPer1mTokens": 10
+  },
+  "proxyTemplate": {},
+  "sources": {
+    "capabilities": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/claude-models#available-claude-models",
+    "limits": "https://platform.claude.com/docs/en/models/sonnet-5-6/overview",
+    "reasoning": "https://platform.claude.com/docs/en/models/sonnet-5-6/whats-new-sonnet-5-6",
+    "release": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6",
+    "hosting": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-from-partners#region-availability-by-deployment-type",
+    "lifecycle": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
+    "pricing": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "azureBilling": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models-billing"
+  },
+  "notes": [
+    "Microsoft Foundry lists Sonnet 5.6 as GA both Hosted on Azure (version 2) and Hosted on Anthropic infrastructure (version 1), each through native Messages. On Azure hosting only basic web search is available; code execution and skills require Anthropic hosting.",
+    "Adaptive thinking is always on. Unlike Sonnet 5.5, between_tools is now rejected, as are disabled thinking and manual budget_tokens; Microsoft's thinking table marks enabled as supported, but Anthropic's exact-model guidance does not, so only adaptive is listed and other values remain upstream-validated passthrough.",
+    "The omitted effort default is medium for Sonnet 5.6 (Sonnet 5.5 used high); levels are low through max. Editing earlier turns that carry thinking blocks is rejected, and Sonnet 5.6 thinking blocks can only be replayed to Opus 5.6; preserve native Messages history.",
+    "Structured outputs can stop with schema_enforcement_failed, and nonstandard JSON Schema keywords such as nullable are rejected by the upstream.",
+    "Anthropic's exact-model pricing table publishes USD 2 input, 0.10 cache read, 2.50 and 4 for 5-minute and 1-hour cache writes, and 10 output per 1M tokens. These rates are not inferred from Sonnet 5.5.",
+    "maxInputTokens remains unpublished and is not inferred from contextWindow. Azure CCU billing delegates per-model token rates to Anthropic's official table before contractual discounts; the US Data Zone multiplier is not represented by this base price."
+  ]
+}
