@@ -108,7 +108,7 @@
 .routing-page { display: block; align-self: start; }
 .routing-page .data-table td { padding-block: 8px; }
 .inline { display: inline-flex; align-items: center; gap: 8px; }
-.inline input[type="checkbox"], .inline input[type="radio"] { width: 16px; height: 16px; flex: none; margin: 0; }
+.inline input[type="checkbox"], .inline input[type="radio"], .publication-option input { width: 16px; height: 16px; flex: none; margin: 0; }
 .entity-sheet { position: fixed; inset: 0 0 0 auto; width: min(960px, calc(100vw - 40px)); height: 100dvh; z-index: 1001; display: flex; flex-direction: column; background: var(--card); color: var(--foreground); box-shadow: var(--shadow-lg); }
 .entity-sheet > header, .entity-sheet > footer { display: flex; padding: 16px 24px; gap: 12px; align-items: center; border-bottom: 1px solid var(--border); }
 .entity-sheet h2 { flex: 1; margin: 0; font-size: 20px; }
@@ -164,7 +164,6 @@
 .publication small, .deployment-choice label span { color: var(--muted); }
 .publication button.deployment-choice:hover, .publication .deployment-choice.selected, .publication [aria-pressed="true"], .deployment-choice:has(input[type="radio"]:checked) { border-color: var(--primary); background: color-mix(in srgb, var(--primary), var(--card) 94%); }
 .publication-option { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.publication-option input { flex: none; margin: 0; }
 .publication-option code { overflow-wrap: anywhere; }
 .publication [role="alert"] { color: var(--danger); overflow-wrap: anywhere; }
 .publication-review table { min-width: 0; table-layout: fixed; overflow-wrap: anywhere; }

@@ -4,7 +4,7 @@ import { BindingSelect, channelCandidates, ExposurePicker, MappingEditor } from 
 import CopilotChannel from "./CopilotChannel.jsx";
 import { copilotIdentity, isCopilotChannel } from "../copilot.js";
 import { channelProviders, renameChannel } from "../features/channels/providers.js";
-import { switchBinding } from "../features/channels/publication.js";
+import { mappingCatalog, switchBinding } from "../features/channels/publication.js";
 import {
   applyPricingTemplateToModel,
   findPricingTemplateByHint,
@@ -62,7 +62,7 @@ function syncModelUpstreams(next, modelIndex, previousUpstream) {
 }
 
 export default function RoutingTab({
-  editor, evidence,
+  editor, evidence, archivedModelIds,
   config, loadedConfig, copilotOperations, pricingLibrary, capabilityView, capabilitiesLoading, capabilitiesError, capabilityPreview, capabilityFallbackModels = [],
   updateConfig, addUpstream, addModel, addBlankModel, mappingDrafts = {}, setMappingDrafts, onEditKey, onOpenModel, onPublish, t
 }) {
@@ -80,15 +80,8 @@ export default function RoutingTab({
   const upstreamOptions = config.upstreams || [];
   const catalogDefinitions = pricingLibrary || [];
   const templateOptions = catalogDefinitions.filter((definition) => supportsPricingTemplate(definition));
-  const mappingDefinitions = [...catalogDefinitions];
-  const mappingIds = new Set(mappingDefinitions.map(card => card.id));
-  for (const model of capabilityView?.models || []) {
-    if (model.canonicalModelId && !mappingIds.has(model.canonicalModelId)) {
-      mappingDefinitions.push({ id: model.canonicalModelId });
-      mappingIds.add(model.canonicalModelId);
-    }
-  }
-  const groups = channelCandidates(upstreams, mappingDefinitions, evidence || copilotEvidence);
+  const { definitions: mappingDefinitions, ids: mappingIds } = mappingCatalog(catalogDefinitions, capabilityView, archivedModelIds);
+  const groups = channelCandidates(upstreams, mappingDefinitions, evidence || copilotEvidence, mappingIds);
   const hasLegacyChannels = !upstreams.length || upstreams.some(up => !up.channelId);
 
   function applyTemplateForModel(next, modelIndex, definition) {
@@ -236,7 +229,7 @@ export default function RoutingTab({
                     config={config} models={models} updateConfig={updateConfig} onEvidence={onEvidence} onOpenModel={onOpenModel} onPublish={onPublish} t={t} /> :
                     <MappingEditor up={item} saved={loadedConfig?.upstreams?.find(up => item.channelId === up.channelId)}
                       index={index} config={config} capabilityView={capabilityView} onOpenModel={onOpenModel} onPublish={item.channelId ? onPublish : undefined}
-                      definitions={mappingDefinitions} updateConfig={updateConfig} drafts={mappingDrafts} setDrafts={setMappingDrafts} t={t} />}
+                      definitions={catalogDefinitions} catalogIds={mappingIds} updateConfig={updateConfig} drafts={mappingDrafts} setDrafts={setMappingDrafts} t={t} />}
                   </div>
                 </EntityCard>
               );

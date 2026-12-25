@@ -14,6 +14,7 @@ import RoutePolicyEditor from "./RoutePolicyEditor.jsx";
 import ModelChannelDetails from "./ModelChannelDetails.jsx";
 import { effectiveChannelModel, sameBinding } from "../../../../src/channel-bindings.js";
 import PublishWizard from "./PublishWizard.jsx";
+import { mappingCatalog } from "./publication.js";
 import { useDraftPreview } from "./PublicationReview.jsx";
 
 function UnpublishModel({ model, config, onApply, onClose, t }) {
@@ -57,8 +58,11 @@ export default function RoutingPage(props) {
   const snapshot = cached?.value || config;
   const discovery = useCopilotEvidence(snapshot.upstreams || [], !channels || !!publish);
   const preview = useDraftPreview(cached ? snapshot : null);
-  const groups = useMemo(() => channelCandidates((publish?.config || config).upstreams || [], pricingLibrary, discovery.evidence),
-    [publish, config, pricingLibrary, discovery.evidence]);
+  const capabilityView = cached ? preview?.value?.capabilities?.preview : props.capabilityView;
+  const catalogIds = useMemo(() => mappingCatalog(pricingLibrary, capabilityView, props.archivedModelIds).ids,
+    [pricingLibrary, capabilityView, props.archivedModelIds]);
+  const groups = useMemo(() => channelCandidates((publish?.config || config).upstreams || [], pricingLibrary, discovery.evidence, catalogIds),
+    [publish, config, pricingLibrary, discovery.evidence, catalogIds]);
   const selectedIndex = cached?.index ?? (config[type] || []).findIndex(item => identity(item) === edit);
   const item = snapshot[type]?.[selectedIndex];
   const jsonEnabled = config.admin?.features?.enableLegacyJsonEditor !== false;
@@ -105,8 +109,7 @@ export default function RoutingPage(props) {
       if (JSON.stringify(channelJson.base) !== JSON.stringify(item)) { setError(t("channel.jsonStale")); return false; }
       let channel;
       try {
-        const ids = new Set([...pricingLibrary.map(card => card.id), ...(props.capabilityView?.models || []).map(model => model.canonicalModelId)]);
-        channel = parseChannelJson(channelJson.text, item, ids, t);
+        channel = parseChannelJson(channelJson.text, item, catalogIds, t);
       } catch (failure) { setError(failure.message); return false; }
       candidate = cloneJson(snapshot);
       renameChannel(candidate, selectedIndex, channel.name);
@@ -281,7 +284,7 @@ export default function RoutingPage(props) {
       else setError(t("ui.entityConflict"));
       setRemoving(null);
     }} t={t} />}
-    {publish && <PublishWizard session={publish} definitions={pricingLibrary} groups={groups} eligibility={cached ? preview?.value : props.eligibility}
+    {publish && <PublishWizard session={publish} definitions={pricingLibrary} catalogIds={catalogIds} groups={groups} eligibility={cached ? preview?.value : props.eligibility}
       error={error} onApply={applyPublication} onClose={() => { setPublish(null); setError(""); }} t={t} />}
     {edit && !item ? <p role="alert">{t("ui.entityMissing")}</p> : null}
     <Modal isOpen={creating} title={t("routing.addUpstream")} onClose={() => setCreating(false)}
@@ -328,7 +331,7 @@ export default function RoutingPage(props) {
       {item ? <RoutingTab {...props} config={snapshot} updateConfig={update}
         evidence={channels ? undefined : discovery.evidence} onOpenModel={channels ? openModel : undefined}
         editor={{ type, index: selectedIndex, section: tab }} onPublish={startPublication}
-        capabilityView={cached ? preview?.value?.capabilities?.preview : props.capabilityView}
+        capabilityView={capabilityView}
         capabilityPreview={Boolean(cached) || props.capabilityPreview}
         mappingDrafts={cached?.mappingDrafts || {}} setMappingDrafts={updater => setEntityDrafts(prev => {
           const current = prev[cacheKey] || { base: config, value: cloneJson(config), index: selectedIndex };

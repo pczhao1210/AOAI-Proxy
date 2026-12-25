@@ -531,7 +531,7 @@ export function listArchivedPricingDefinitions() {
 }
 
 export function getPricingLibraryStatus() {
-  const { location: activeLocation, definitions } = getPricingLibrary();
+  const { location: activeLocation, definitions, archived } = getPricingLibrary();
   const syncSettings = getPricingSyncSettings();
   const syncMetadata = readSyncMetadata(
     activeLocation.source === "custom" ? activeLocation.dir : getPersistedPricingDir()
@@ -542,6 +542,7 @@ export function getPricingLibraryStatus() {
     persistedDir: getPersistedPricingDir(),
     bundledDir: getBundledPricingDir(),
     definitionCount: definitions.length,
+    archivedModelIds: archived.map(card => card.id),
     githubOwner: String(syncMetadata.githubOwner || syncSettings.owner || DEFAULT_GITHUB_OWNER),
     githubRepo: String(syncMetadata.githubRepo || syncSettings.repo || DEFAULT_GITHUB_REPO),
     githubPath: String(syncMetadata.githubPath || syncSettings.path || DEFAULT_GITHUB_PATH),

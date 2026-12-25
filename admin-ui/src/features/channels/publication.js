@@ -3,6 +3,15 @@ import { getModelCardPricing } from "../../../../src/model-card.js";
 import { isCopilotChannel } from "../../copilot.js";
 import { cloneJson, upsertPricingCatalogEntry } from "../../utils.js";
 
+// Existing mappings may reference archived cards, even without a published model.
+export function mappingCatalog(definitions, capabilityView, archivedModelIds = []) {
+  const cards = new Map(definitions.map(card => [card.id, card]));
+  for (const { canonicalModelId: id } of capabilityView?.models || []) {
+    if (id && !cards.has(id)) cards.set(id, { id });
+  }
+  return { definitions: [...cards.values()], ids: new Set([...cards.keys(), ...archivedModelIds]) };
+}
+
 export function canImportPrice(config, card) {
   return card && (!card.proxyTemplate?.pricingRef || card.proxyTemplate.pricingRef === card.id)
     && !Object.hasOwn(config.access?.pricingCatalog || {}, card.id) && !!getModelCardPricing(card);
@@ -23,7 +32,7 @@ export function switchBinding(model, ref) {
 }
 
 // Construct the entire change on an isolated snapshot. Never infer "create" from a missing selection.
-export function planPublication(config, definitions, choices, card, form, t) {
+export function planPublication(config, catalogIds, choices, card, form, t) {
   const { target, channel, source, action, modelId, publicId, displayName, status, route, importPrice } = form;
   if (!card || !target) return { error: t("ui.exposureBindingRequired") };
   const next = cloneJson(config);
@@ -53,7 +62,7 @@ export function planPublication(config, definitions, choices, card, form, t) {
     row.enabled = true;
   }
   try {
-    validateMappingRows(up.modelMappings, "modelMappings", new Set(definitions.map(item => item.id)));
+    validateMappingRows(up.modelMappings, "modelMappings", catalogIds);
   } catch (error) {
     return { error: error.message };
   }

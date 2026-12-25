@@ -4,6 +4,7 @@ import { createElement, useState } from "react";
 import { waitFor, within } from "@testing-library/dom";
 import { fireEvent, loadAdminModule, renderElement, setupWorkspaceFormTests } from "./lib/admin-workspace-form.js";
 import { resolveChannelModels } from "../src/channel-bindings.js";
+import { getPricingLibraryStatus, listPricingDefinitions } from "../src/pricing-library.js";
 
 setupWorkspaceFormTests();
 
@@ -480,6 +481,63 @@ test("publishing from Catalog adds a deployment atomically to a managed channel 
   assert.equal(resolveChannelModels(state.config, new Set([astra.id]))[0].targetModel, "astra-japan-prod");
   assert.deepEqual(state.config.apiKeys, initial.apiKeys);
   assert.equal(state.config.access, undefined);
+});
+
+test("publication accepts archived mappings without offering them as new templates", async ctx => {
+  const archived = "gpt-chat-latest";
+  const id = "gpt-image-2.6-flare";
+  const card = listPricingDefinitions().find(item => item.id === id);
+  const existing = { sourceModelId: archived, canonicalModelId: archived, enabled: true };
+  const initial = { upstreams: [{ channelId: "az", name: "East", modelMappings: [existing] }], models: [] };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", {
+    pricingLibrary: [card], archivedModelIds: getPricingLibraryStatus().archivedModelIds
+  });
+  const { dialog, button, click } = publicationUI(ui);
+  fireEvent.click(ui.getByRole("button", { name: "publish.action" }));
+  assert.equal(dialog().queryByText(archived), null);
+  click(/GPT-Image-2.6-Flare/);
+  click("publish.next");
+  click("publish.addDeployment");
+  fireEvent.click(dialog().getByRole("checkbox", { name: "publish.sameId" }));
+  assert.equal(button("publish.next").disabled, false, dialog().queryByRole("alert")?.textContent);
+  click("publish.next");
+  click("ui.applyDraft");
+  assert.deepEqual(state.config.upstreams[0].modelMappings, [existing,
+    { sourceModelId: id, canonicalModelId: id, enabled: true, routes: { "*": "openai-image" } }]);
+  assert.deepEqual(state.config.models[0].selectedBinding, { channelId: "az", sourceModelId: id });
+  fireEvent.click(ui.getByRole("button", { name: "publish.action" }));
+  click(/GPT-Image-2.6-Flare/);
+  click("publish.next");
+  assert.ok(dialog().getByRole("radio", { name: /gpt-image-2.6-flare/ }).checked);
+});
+
+test("publication still rejects an unknown canonical ID elsewhere in the channel", async ctx => {
+  const row = { sourceModelId: "legacy", canonicalModelId: "not-in-catalog", enabled: true };
+  const initial = { upstreams: [{ channelId: "az", name: "East", modelMappings: [row] }], models: [] };
+  const { ui, state } = await renderRoutingPage(ctx, initial, "/models", {
+    pricingLibrary: [astra], archivedModelIds: ["gpt-chat-latest"]
+  });
+  const { dialog, button, click, start } = publicationUI(ui);
+  start();
+  click("publish.addDeployment");
+  fireEvent.click(dialog().getByRole("checkbox", { name: "publish.sameId" }));
+  assert.ok(button("publish.next").disabled);
+  assert.match(dialog().getByRole("alert").textContent, /modelMappings\[0\].canonicalModelId requires an exact Model Catalog ID/);
+  assert.deepEqual(state.config, initial);
+});
+
+test("channel mapping actions keep archived rows but only offer active cards for batch publication", async ctx => {
+  const archived = "gpt-chat-latest";
+  const existing = { sourceModelId: archived, canonicalModelId: archived, enabled: true };
+  const initial = { upstreams: [{ channelId: "az", name: "East", modelMappings: [existing] }], models: [] };
+  const { ui } = await renderRoutingPage(ctx, initial, "/channels?edit=az&tab=mappings", {
+    pricingLibrary: [astra], archivedModelIds: [archived]
+  });
+  const { dialog, change, click } = publicationUI(ui);
+  change("channel.modelIds", astra.id, "combobox");
+  click("channel.addModels");
+  assert.ok(dialog().getByRole("checkbox", { name: `publish.batch ${archived}` }).disabled);
+  assert.equal(dialog().getByRole("checkbox", { name: `publish.batch ${astra.id}` }).disabled, false);
 });
 
 test("publication lists disabled, legacy and Copilot channels, requires explicit deployment and refuses duplicate sources", async ctx => {

@@ -201,7 +201,10 @@ directly under the configured path, and the admin UI bundle uses the
 non-recursive `pricing/*.json` glob. Keeping retired cards under `archive/`
 therefore excludes them from the active catalog, GitHub sync, and bundled UI
 template updates. Existing configured models can still resolve locally
-available archived definitions.
+available archived definitions. The admin pricing library reports their exact
+IDs separately in `status.archivedModelIds` so an existing channel mapping
+does not block publication of an active card on the same channel. Archived
+cards are not added to the publication template list.
 
 When archiving a card, verify the provider-specific lifecycle and preserve the
 card's original filename. Do not archive a card solely because another

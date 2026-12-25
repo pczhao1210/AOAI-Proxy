@@ -132,7 +132,7 @@ function PublicationFields({ config, form, card, plan, patch, locked, t }) {
   </>;
 }
 
-export default function PublishWizard({ session, definitions, groups, eligibility, onApply, onClose, error, t }) {
+export default function PublishWizard({ session, definitions, catalogIds, groups, eligibility, onApply, onClose, error, t }) {
   const { config, channelId, modelId, batch } = session;
   const [search, setSearch] = useState("");
   const [mapped, setMapped] = useState(false);
@@ -163,8 +163,8 @@ export default function PublishWizard({ session, definitions, groups, eligibilit
   const [form, setForm] = useState(() => initial(session.canonicalModelId));
   const patch = fields => setForm(prev => ({ ...prev, ...fields }));
   const card = definitions.find(item => item.id === form.id);
-  const plan = useMemo(() => planPublication(config, definitions, scoped.get(form.id) || [], card, form, t),
-    [config, definitions, scoped, card, form, t]);
+  const plan = useMemo(() => planPublication(config, catalogIds, scoped.get(form.id) || [], card, form, t),
+    [config, catalogIds, scoped, card, form, t]);
   const titles = ["publish.model", "publish.deployment", "publish.review"];
   const filtered = definitions.filter(item => (!mapped || scoped.has(item.id))
     && [item.id, item.displayName, item.provider, item.family, ...(item.aliases || []), ...(item.interfaces || []),

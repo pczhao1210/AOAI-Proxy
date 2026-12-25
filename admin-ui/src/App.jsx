@@ -1281,6 +1281,7 @@ function AdminConsole() {
           loadedConfig={loadedConfig}
           copilotOperations={copilotOperations.current}
           pricingLibrary={pricingLibrary}
+          archivedModelIds={pricingLibraryStatus?.archivedModelIds}
           capabilityView={
             harnessEligibilityFresh
               ? harnessEligibility?.capabilities?.[dirty ? "preview" : "active"] || null

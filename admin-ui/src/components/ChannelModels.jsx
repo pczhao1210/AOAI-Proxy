@@ -103,12 +103,11 @@ export function UnresolvedBindings({ models, channelId, rows, onOpenModel, t }) 
   </div>;
 }
 
-function ChannelModelList({ up, definitions, commitRows, blocked, onPublish, t }) {
+function ChannelModelList({ up, definitions, templateIds, catalogIds, commitRows, blocked, onPublish, t }) {
   const optionsId = useId();
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const rows = up.modelMappings;
-  const catalogIds = new Set(definitions.map(card => card.id));
   const activeIds = [...new Set(rows.filter(row => row.enabled).map(row => row.canonicalModelId))];
   const change = (mutate, removedSources) => {
     const next = structuredClone(rows);
@@ -138,7 +137,7 @@ function ChannelModelList({ up, definitions, commitRows, blocked, onPublish, t }
       <button type="button" disabled={blocked || !parseList(text).length} onClick={() => {
         if (change(next => {
           const ids = [...new Set(parseList(text))];
-          const unknown = ids.filter(id => !catalogIds.has(id));
+          const unknown = ids.filter(id => !templateIds.has(id));
           if (unknown.length) throw new Error(`${t("channel.unknownModelIds")}: ${unknown.join(", ")}`);
           for (const id of ids) {
             const matches = next.filter(row => row.canonicalModelId === id);
@@ -149,7 +148,7 @@ function ChannelModelList({ up, definitions, commitRows, blocked, onPublish, t }
       }}>{t("channel.addModels")}</button>
       {onPublish && <button type="button" disabled={blocked || up.status === "disabled"} onClick={() => {
         const ids = parseList(text);
-        if (ids.length > 1 || (ids.length && !catalogIds.has(ids[0]))) {
+        if (ids.length > 1 || (ids.length && !templateIds.has(ids[0]))) {
           setError(t("publish.oneCard"));
           return;
         }
@@ -163,7 +162,7 @@ function ChannelModelList({ up, definitions, commitRows, blocked, onPublish, t }
   </section>;
 }
 
-export function MappingEditor({ up, saved, index, config, capabilityView, definitions, updateConfig, drafts, setDrafts, onOpenModel, onPublish, t }) {
+export function MappingEditor({ up, saved, index, config, capabilityView, definitions, catalogIds, updateConfig, drafts, setDrafts, onOpenModel, onPublish, t }) {
   const [migrationError, setMigrationError] = useState("");
   const [blockedSources, setBlockedSources] = useState([]);
   const [batch, setBatch] = useState([]);
@@ -174,7 +173,8 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
   const rows = up.modelMappings || [];
   const models = config.models || [];
   const tableEditable = Array.isArray(rows) && rows.every(row => row && typeof row === "object" && !Array.isArray(row));
-  const ids = new Set(definitions.map(card => card.id));
+  const templateIds = new Set(definitions.map(card => card.id));
+  const ids = catalogIds ?? templateIds;
   const commitRows = (next, removedSources = []) => {
     setBlockedSources(removedSources);
     if (modelsBoundTo(models, id, removedSources).length) return false;
@@ -215,7 +215,7 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
         next.upstreams[index] = migrated.upstreams[index];
       })}>{t("channel.migrate")}</button>
       <MappingEditor up={migrated.upstreams[index]} index={index} config={migrated} capabilityView={capabilityView}
-        definitions={definitions} drafts={drafts} setDrafts={setDrafts} onOpenModel={onOpenModel} t={t}
+        definitions={definitions} catalogIds={ids} drafts={drafts} setDrafts={setDrafts} onOpenModel={onOpenModel} t={t}
         updateConfig={mutate => {
           const next = structuredClone(migrated);
           mutate(next);
@@ -261,7 +261,8 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
     if (draft && draft.base !== JSON.stringify(rows)) issue = t("channel.stale");
   } catch (error) { issue = error.message; }
   return <div>
-    {tableEditable ? <ChannelModelList up={up} definitions={definitions} blocked={Boolean(draft)} commitRows={commitRows} onPublish={onPublish} t={t} /> : null}
+    {tableEditable ? <ChannelModelList up={up} definitions={definitions} templateIds={templateIds} catalogIds={ids}
+      blocked={Boolean(draft)} commitRows={commitRows} onPublish={onPublish} t={t} /> : null}
     <fieldset className="mapping-editor"><legend>{t("channel.mappings")}</legend>
     <p>{t("channel.mappingDirection")} <code>{id}</code></p>
     <UnresolvedBindings models={models} channelId={id} rows={rows} onOpenModel={onOpenModel} t={t} />
@@ -284,7 +285,7 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
         <thead><tr>{onPublish && <th>{t("publish.batch")}</th>}<th>{t("channel.source")}</th><th>{t("channel.canonical")}</th><th>{t("channel.enabled")}</th>{onPublish && <th>{t("channel.exposure")}</th>}<th>{t("ui.actions")}</th></tr></thead>
         <tbody>{rows.map((row, i) => <tr key={i}>
         {onPublish && <td><input type="checkbox" aria-label={`${t("publish.batch")} ${row.sourceModelId}`}
-          disabled={!!issue || !row.enabled || up.status === "disabled" || models.some(m => m.canonicalModelId === row.canonicalModelId || m.id === row.canonicalModelId)}
+          disabled={!!issue || !templateIds.has(row.canonicalModelId) || !row.enabled || up.status === "disabled" || models.some(m => m.canonicalModelId === row.canonicalModelId || m.id === row.canonicalModelId)}
           checked={batch.includes(row)} onChange={e => setBatch(e.target.checked ? [...batch, row] : batch.filter(item => item !== row))} /></td>}
         <td><input list={optionsId} aria-label={`${t("channel.source")} ${i + 1}`} value={row.sourceModelId} onChange={e => {
           const value = e.target.value;
@@ -298,7 +299,8 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
           const checked = e.target.checked;
           writeRows(list => { list[i].enabled = checked; });
         }} /></td>
-        {onPublish && <td><MappingPublication up={up} row={row} models={models} onPublish={onPublish} onOpenModel={onOpenModel} disabled={!!issue} t={t} /></td>}
+        {onPublish && <td><MappingPublication up={up} row={row} models={models} onPublish={onPublish} onOpenModel={onOpenModel}
+          disabled={!!issue || !templateIds.has(row.canonicalModelId)} t={t} /></td>}
         <td><button type="button" className="ghost danger" onClick={() => deleteRow(i)}>{t("entity.delete", "Delete")}</button></td>
       </tr>)}</tbody></table></div> : tableEditable ? <p className="empty-state">{t("ui.noMappings")}</p> : null}
       <div className="toolbar-cluster">
@@ -318,7 +320,7 @@ export function MappingEditor({ up, saved, index, config, capabilityView, defini
   </fieldset></div>;
 }
 
-export function channelCandidates(upstreams, definitions, evidence) {
+export function channelCandidates(upstreams, definitions, evidence, catalogIds) {
   const groups = new Map();
   const cards = new Map(definitions.map(card => [card.id, card]));
   for (const up of upstreams) {
@@ -326,11 +328,11 @@ export function channelCandidates(upstreams, definitions, evidence) {
     const copilot = isCopilotChannel(up);
     const discovered = copilot && evidence?.get(copilotIdentity(up));
     let issue = "";
-    try { validateMappingRows(up.modelMappings, "modelMappings", cards); } catch (error) { issue = error.message; }
+    try { validateMappingRows(up.modelMappings, "modelMappings", catalogIds ?? cards); } catch (error) { issue = error.message; }
     for (const row of up.modelMappings) {
       if (!row?.canonicalModelId) continue;
       const list = groups.get(row.canonicalModelId) || [];
-      const selectable = !!up.channelId && !issue && up.status !== "disabled"
+      const selectable = cards.has(row.canonicalModelId) && !!up.channelId && !issue && up.status !== "disabled"
         && (!copilot || matchesDiscoveredRoutes(row, discovered?.get(row.sourceModelId)));
       list.push({ ref: { channelId: up.channelId, sourceModelId: row.sourceModelId }, up, row, card: cards.get(row.canonicalModelId),
         label: `${up.name} → ${row.sourceModelId}`, issue, available: selectable && row.enabled, canEnable: selectable && !row.enabled });
