@@ -2,15 +2,17 @@ import { useState } from "react";
 import { Field, ListInput } from "../../components/ui.jsx";
 import MultiSelect from "../../components/ui/MultiSelect.jsx";
 
+function accessMode(item) {
+  return item.modelAccessMode || (item.allowedModels?.length ? "selected" : "all");
+}
+
 export function accessSummary(item, t) {
-  if (!item.modelAccessMode && !item.allowedModels?.length) return t("ui.legacyAccess");
-  if (item.modelAccessMode === "all") return t("ui.allAccess");
-  return item.allowedModels?.length ? t("ui.selectedAccess", "{count} selected", { count: item.allowedModels.length }) : t("ui.noAccess");
+  return t(accessMode(item) === "all" ? "ui.unrestricted" : "ui.restricted");
 }
 
 function granted(config, key) {
   if (!key || key.status === "disabled") return [];
-  const all = key.modelAccessMode === "all" || (!key.modelAccessMode && !key.allowedModels?.length);
+  const all = accessMode(key) === "all";
   return (config.models || []).filter(model => model.status !== "disabled" && (all || key.allowedModels?.includes(model.id))).map(model => model.id);
 }
 
@@ -24,7 +26,7 @@ export default function KeyEditor({ item, original, config, update, tab, onTab, 
     return [id, model?.canonicalModelId, channel].filter(Boolean).join(" · ");
   };
   const invalid = (item.allowedModels || []).filter(id => !exposed.includes(id));
-  const mode = item.modelAccessMode || (item.allowedModels?.length ? "selected" : "all");
+  const mode = accessMode(item);
   const before = new Set(granted(config, original));
   const after = new Set(granted(config, item));
   const added = [...after].filter(id => !before.has(id));

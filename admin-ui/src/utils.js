@@ -30,12 +30,6 @@ export function formatRuntimeNumber(value) {
     ? value.toLocaleString("en-US", { maximumFractionDigits: 20 }) : "—";
 }
 
-export function formatTokenCountK(value) {
-  if (!Number.isSafeInteger(value) || value < 0) return "—";
-  const fraction = String(value % 1000).padStart(3, "0").replace(/0+$/, "");
-  return `${formatRuntimeNumber(Math.floor(value / 1000))}${fraction ? `.${fraction}` : ""} K`;
-}
-
 function roundedHundredths(value, unitSize) {
   const step = unitSize / 100;
   const remainder = value % step;
@@ -55,11 +49,16 @@ export function formatTokenCountCompact(value) {
   return thousands < 100_000 ? formatHundredths(thousands, "K") : formatHundredths(roundedHundredths(value, 1_000_000), "M");
 }
 
-export function formatCacheWriteTokens(cacheWrite, t = (_key, fallback) => fallback) {
-  if (!cacheWrite || cacheWrite.requests === 0) return t("runtime.notReported", "Not reported");
-  if (Number.isInteger(cacheWrite.tokens) && cacheWrite.tokens >= 0) return formatRuntimeNumber(cacheWrite.tokens);
+export function getCacheWriteTokenCount(cacheWrite) {
+  if (!cacheWrite || cacheWrite.requests === 0) return null;
+  if (Number.isInteger(cacheWrite.tokens) && cacheWrite.tokens >= 0) return cacheWrite.tokens;
   // Unreported cache-write usage is displayed as zero; only observed tokens are counted.
-  return formatRuntimeNumber(Number.isInteger(cacheWrite.observedTokens) && cacheWrite.observedTokens >= 0 ? cacheWrite.observedTokens : 0);
+  return Number.isInteger(cacheWrite.observedTokens) && cacheWrite.observedTokens >= 0 ? cacheWrite.observedTokens : 0;
+}
+
+export function formatCacheWriteTokens(cacheWrite, t = (_key, fallback) => fallback) {
+  const count = getCacheWriteTokenCount(cacheWrite);
+  return count === null ? t("runtime.notReported", "Not reported") : formatTokenCountCompact(count);
 }
 
 export function formatCacheWriteCost(cacheWrite, t = (_key, fallback) => fallback) {
@@ -80,15 +79,15 @@ export function formatCacheHitRatio(stats = {}) {
 }
 
 export function runtimeTokenHelp(t = (_key, fallback) => fallback) {
-  return t("runtime.tokenHelp", "Input and output use K: 1 K = 1,000 tokens; hover for raw counts. Input includes cache read and cache write tokens; do not add them again. Cache hit ratio is cache read / input, based on recorded tokens. Legacy missing cache reads may already be recorded as 0.");
+  return t("runtime.tokenHelp", "K = 1,000 tokens; M = 1,000,000. Hover for exact counts. Input includes cache reads and writes; do not add them again. Cache hit ratio = recorded cache reads / input. Legacy missing cache reads may already be recorded as 0.");
 }
 
 export function formatTokenSummary(stats = {}, t = (_key, fallback) => fallback) {
   return [
-    `${t("table.inputTokensIncludingCache", "Input Total (Including Cache)")} ${formatTokenCountK(stats.promptTokens)}`,
-    `${t("table.cacheReadTokens", "Cache Read Tokens")} ${formatRuntimeNumber(stats.cachedTokens)}`,
+    `${t("table.inputTokensIncludingCache", "Input Total (Including Cache)")} ${formatTokenCountCompact(stats.promptTokens)}`,
+    `${t("table.cacheReadTokens", "Cache Read Tokens")} ${formatTokenCountCompact(stats.cachedTokens)}`,
     `${t("table.cacheWriteTokens", "Cache Write Tokens")} ${formatCacheWriteTokens(stats.cacheWrite, t)}`,
-    `${t("table.outputTokens", "Output Tokens")} ${formatTokenCountK(stats.completionTokens)}`,
+    `${t("table.outputTokens", "Output Tokens")} ${formatTokenCountCompact(stats.completionTokens)}`,
     `${t("table.cacheHitRatio", "Cache Hit Ratio")} ${formatCacheHitRatio(stats)}`
   ].join(" · ");
 }

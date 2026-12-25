@@ -5,7 +5,7 @@ import DataTable from "./ui/DataTable.jsx";
 import Sheet from "./ui/Sheet.jsx";
 import KeyEditor, { accessSummary } from "../features/keys/KeyEditor.jsx";
 import { useConfigDraft } from "../lib/config-draft.jsx";
-import { cloneJson, DEFAULT_KEY_TEMPLATE, ensureUniqueName, formatDateTime } from "../utils.js";
+import { cloneJson, DEFAULT_KEY_TEMPLATE, ensureUniqueName, formatBudgetCost, formatDateTime } from "../utils.js";
 
 export default function KeysTab({ config, loadedConfig = {}, updateConfig, onCopyApiKey, governanceKeys = [], t }) {
   const [params, setParams] = useSearchParams();
@@ -59,23 +59,36 @@ export default function KeysTab({ config, loadedConfig = {}, updateConfig, onCop
   });
   const rows = (config.apiKeys || []).filter(item => (!status || (item.status || "active") === status)
     && [item.id, item.owner, item.displayName, ...(item.tags || [])].some(value => String(value || "").toLowerCase().includes(search.toLowerCase())));
+  const governanceById = new Map(governanceKeys.map(entry => [entry.keyId, entry]));
+  const budgetCell = (item, column) => {
+    const { budget = item.budget, runtime } = governanceById.get(item.id) || {};
+    const limit = budget?.limitAmount;
+    if (column === "usage" && !(limit > 0)) return t("keys.summary.noBudget");
+
+    const state = runtime?.budgetWindow;
+    const amount = state?.spentAmount;
+    if (runtime?.known === false || !Number.isFinite(amount) || amount < 0) return "—";
+    const partial = state.textUnknownCostRequests > 0 || state.mediaUnknownCostRequests > 0;
+    if (partial && amount === 0) return "—";
+
+    const title = [
+      budget?.windowType && t(`option.${budget.windowType}`),
+      column === "usage" && formatBudgetCost(state, budget, t),
+      partial && t("runtime.costHint")
+    ].filter(Boolean).join(" · ");
+    const value = column === "usage" ? `${(amount / limit * 100).toFixed(2)}%` : formatBudgetCost(state, { currency: budget?.currency }, t);
+    return <span title={title || undefined}>{value}</span>;
+  };
   const columns = [
     { accessorKey: "id", header: t("field.id"), cell: ({ row }) => <button className="table-link" onClick={() => begin(row.original.id)}>{row.original.displayName || row.original.id}</button> },
     { accessorKey: "owner", header: t("field.owner") },
     { accessorKey: "status", header: t("field.status"), cell: ({ row }) => <button className="ghost row-status" onClick={() => setStatus([row.original], row.original.status === "disabled" ? "active" : "disabled")}>{t(`option.${row.original.status || "active"}`)}</button> },
     { id: "access", header: t("channel.access"), accessorFn: item => accessSummary(item, t) },
     { id: "limits", header: "RPM / TPM", accessorFn: item => `${item.rateLimit?.rpm ?? 0} / ${item.rateLimit?.tpm ?? 0}` },
-    { id: "budget", header: t("ui.budgetUsage"), cell: ({ row }) => {
-      const runtime = governanceKeys.find(key => key.keyId === row.original.id)?.runtime;
-      const state = runtime?.budgetWindow;
-      const limit = row.original.budget?.limitAmount;
-      if (!state || runtime.known === false || state.spentAmount == null) return t("ui.unknown");
-      const partial = state.textUnknownCostRequests > 0 || state.mediaUnknownCostRequests > 0;
-      return <span>{partial && state.spentAmount === 0 ? t("ui.unknown") : state.spentAmount} / {limit ?? "—"}
-        {partial ? ` · ${t("ui.unknown")}` : limit > 0 ? <progress max={limit} value={state.spentAmount} aria-label={t("ui.budgetUsage")} /> : null}</span>;
-    } },
+    { id: "budget", header: t("ui.budgetUsage"), cell: ({ row }) => budgetCell(row.original, "usage") },
+    { id: "periodCost", header: t("keys.summary.periodCost"), cell: ({ row }) => budgetCell(row.original, "cost") },
     { id: "lastSeen", header: t("ui.lastSeen"), cell: ({ row }) => {
-      const timestamp = governanceKeys.find(key => key.keyId === row.original.id)?.runtime?.lastSeenAt;
+      const timestamp = governanceById.get(row.original.id)?.runtime?.lastSeenAt;
       return timestamp ? formatDateTime(timestamp) : t("ui.unknown");
     } },
     { id: "draft", header: t("changes.unsaved"), cell: ({ row }) => JSON.stringify(row.original) !== JSON.stringify(loadedConfig.apiKeys?.find(key => key.id === row.original.id)) ? <span className="status-pill status-dirty">{t("changes.unsaved")}</span> : "—" },

@@ -1,11 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { AccordionSection, Modal, Section, StatCard } from "./ui.jsx";
-import { findPricingTemplateByHint, formatBillingTier, formatBudgetCost, formatCacheHitRatio, formatCacheWriteTokens, formatEstimatedCost, formatRuntimeNumber, formatTokenCountK, getModelBillingRows, getModelTierPricing, runtimeTokenHelp } from "../utils.js";
-
-function TokenValue({ value, t }) {
-  const formatted = formatTokenCountK(value);
-  return <span title={formatted === "—" ? undefined : `${formatRuntimeNumber(value)} ${t("runtime.tokenUnit", "tokens")}`}>{formatted}</span>;
-}
+import { AccordionSection, CompactTokenCount, Modal, Section, StatCard } from "./ui.jsx";
+import { findPricingTemplateByHint, formatBillingTier, formatBudgetCost, formatCacheHitRatio, formatEstimatedCost, formatRuntimeNumber, getCacheWriteTokenCount, getModelBillingRows, getModelTierPricing, runtimeTokenHelp } from "../utils.js";
 
 function TokenHeaders({ t }) {
   const help = runtimeTokenHelp(t);
@@ -21,12 +16,13 @@ function TokenHeaders({ t }) {
 }
 
 function TokenCells({ stats, t }) {
+  const written = getCacheWriteTokenCount(stats.cacheWrite);
   return (
     <>
-      <td><TokenValue value={stats.promptTokens} t={t} /></td>
-      <td>{formatRuntimeNumber(stats.cachedTokens)}</td>
-      <td>{formatCacheWriteTokens(stats.cacheWrite, t)}</td>
-      <td><TokenValue value={stats.completionTokens} t={t} /></td>
+      <td><CompactTokenCount value={stats.promptTokens} t={t} /></td>
+      <td><CompactTokenCount value={stats.cachedTokens} t={t} /></td>
+      <td>{written === null ? t("runtime.notReported", "Not reported") : <CompactTokenCount value={written} t={t} />}</td>
+      <td><CompactTokenCount value={stats.completionTokens} t={t} /></td>
       <td>{formatCacheHitRatio(stats)}</td>
     </>
   );
@@ -37,9 +33,11 @@ function ChannelAccounting({ models, filters, truncated, retentionDays, t }) {
   const unknown = t("runtime.bindingUnknown", "Not recorded");
   const metricCells = row => <>
     <td>{formatRuntimeNumber(row.requests)}</td><td>{formatRuntimeNumber(row.errors)}</td>
-    <td>{formatRuntimeNumber(row.promptTokens)}</td><td>{formatRuntimeNumber(row.cachedTokens)}</td>
-    <td>{formatRuntimeNumber(row.cacheWrite?.observedTokens)}{row.cacheWrite?.observedTokens != null && row.cacheWrite.tokens == null ? " *" : ""}</td>
-    <td>{formatRuntimeNumber(row.completionTokens)}</td><td>{formatRuntimeNumber(row.totalTokens)}</td>
+    <td><CompactTokenCount value={row.promptTokens} t={t} /></td>
+    <td><CompactTokenCount value={row.cachedTokens} t={t} /></td>
+    <td><CompactTokenCount value={row.cacheWrite?.observedTokens} t={t} />{row.cacheWrite?.observedTokens != null && row.cacheWrite.tokens == null ? " *" : ""}</td>
+    <td><CompactTokenCount value={row.completionTokens} t={t} /></td>
+    <td><CompactTokenCount value={row.totalTokens} t={t} /></td>
     <td>{Object.entries(row.knownCostAmounts || {}).map(([currency, value]) => `${value.toFixed(4)} ${currency}`).join(" + ") || "—"}</td>
     <td>{formatRuntimeNumber(row.unknownCostRequests)}</td>
   </>;
@@ -386,8 +384,8 @@ export default function RuntimeTab({
           <StatCard label={t("table.requests", "Requests")} value={formatRuntimeNumber(totals.requests)} />
           <StatCard label={t("table.errors", "Errors")} value={formatRuntimeNumber(totals.errors)} />
           <StatCard label={t("table.cost", "Reference Cost")} value={Object.keys(totals).length ? formatEstimatedCost(totals, t, totals.estimatedCostCurrency) : "—"} note={t("runtime.costHint", "Cost estimates may be incomplete.")} />
-          <StatCard label={t("table.inputTokensIncludingCache", "Input Total (Including Cache)")} value={<TokenValue value={totals.promptTokens} t={t} />} />
-          <StatCard label={t("table.outputTokens", "Output Tokens")} value={<TokenValue value={totals.completionTokens} t={t} />} />
+          <StatCard label={t("table.inputTokensIncludingCache", "Input Total (Including Cache)")} value={<CompactTokenCount value={totals.promptTokens} t={t} />} />
+          <StatCard label={t("table.outputTokens", "Output Tokens")} value={<CompactTokenCount value={totals.completionTokens} t={t} />} />
           <StatCard label={t("table.cacheHitRatio", "Cache Hit Ratio")} value={<span title={runtimeTokenHelp(t)}>{formatCacheHitRatio(totals)}</span>} />
         </div>
         <p className="field-hint">{`${t("runtime.modelsObserved", "Observed Models")}: ${formatRuntimeNumber(modelCount)} · ${t("runtime.observedKeys", "Observed Keys")}: ${formatRuntimeNumber(observedKeyCount)}`}</p>
@@ -412,8 +410,8 @@ export default function RuntimeTab({
                   <td>{row?.bucketStart ? formatDateTime(row.bucketStart) : "—"}</td>
                   <td>{formatRuntimeNumber(row?.requests)}</td>
                   <td>{formatRuntimeNumber(row?.errors)}</td>
-                  <td><TokenValue value={row?.promptTokens} t={t} /></td>
-                  <td><TokenValue value={row?.completionTokens} t={t} /></td>
+                  <td><CompactTokenCount value={row?.promptTokens} t={t} /></td>
+                  <td><CompactTokenCount value={row?.completionTokens} t={t} /></td>
                   <td>{row ? formatEstimatedCost(row, t, row.estimatedCostCurrency) : "—"}</td>
                 </tr>
               ))}</tbody>

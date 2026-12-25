@@ -8,7 +8,7 @@ import { installAdminDom } from "./lib/admin-dom.js";
 import { createServer } from "vite";
 import toast from "react-hot-toast";
 import { resetModelStats } from "../admin-ui/src/api.js";
-import { formatBillingTier, formatCacheHitRatio, formatDateTime, formatRuntimeNumber, formatTokenCountCompact, formatTokenCountK, formatTokenSummary, getModelBillingRows } from "../admin-ui/src/utils.js";
+import { formatBillingTier, formatCacheHitRatio, formatDateTime, formatRuntimeNumber, formatTokenCountCompact, formatTokenSummary, getModelBillingRows } from "../admin-ui/src/utils.js";
 
 let dom;
 let vite;
@@ -112,7 +112,7 @@ test("usage tabs expose their selected section outside the collapsed overview, i
 });
 
 test("canonical model expansion shows recorded channel subtotals and unknown history without repricing it", () => {
-  const amounts = { requests: 2, errors: 0, promptTokens: 20000, cachedTokens: 10, completionTokens: 5000,
+  const amounts = { requests: 2, errors: 0, promptTokens: 20000, cachedTokens: 10, cacheWrite: { observedTokens: 1234, tokens: null }, completionTokens: 5000,
     totalTokens: 25000, knownCostAmounts: { USD: 1.25 }, unknownCostRequests: 1 };
   const view = renderRuntime({ canonicalModels: [
     { canonicalModelId: "canonical-name", ...amounts, channels: [
@@ -123,14 +123,16 @@ test("canonical model expansion shows recorded channel subtotals and unknown his
   const panel = testing.within(view.container.querySelector(".runtime-channel-accounting"));
   const button = panel.getByRole("button", { name: "canonical-name" });
   assert.equal(button.getAttribute("aria-expanded"), "false");
-  assert.ok(panel.getByText("20,000"));
+  assert.equal(panel.getByText("20 K").title, "20,000 tokens");
+  assert.equal(panel.getByText("1.23 K").closest("td").textContent, "1.23 K *");
+  assert.ok(panel.getByText("25 K"));
   assert.ok(panel.getByText("Not recorded"));
   assert.ok(panel.getByRole("status").textContent.includes("Partial time window"));
   assert.equal(panel.queryByText("retired-east"), null);
   testing.fireEvent.click(button);
   assert.equal(button.getAttribute("aria-expanded"), "true");
-  assert.ok(panel.getByText("12,000"));
-  assert.ok(panel.getByText("8,000"));
+  assert.ok(panel.getByText("12 K"));
+  assert.ok(panel.getByText("8 K"));
   assert.ok(panel.getByText(/old-public · old-deployment/));
   assert.ok(panel.getByText("team · 24h"));
   testing.fireEvent.click(button);
@@ -151,7 +153,7 @@ test("overview separates scoped metrics, dated buckets and unfiltered system hea
     "Requests", "Errors", "Reference Cost", "Input Total (Including Cache)", "Output Tokens", "Cache Hit Ratio"
   ]);
   assert.ok(testing.within(metrics).getByText("1 K"));
-  assert.ok(testing.within(metrics).getByText("0.1 K"));
+  assert.ok(testing.within(metrics).getByText("100"));
   assert.equal(metrics.querySelector(".stat-note").textContent, "Cost estimates may be incomplete.");
   assert.match(overview.querySelector(".runtime-periods").textContent, /2026-01-01T00:00:00.000Z/);
   assert.ok(overview.querySelector(".runtime-health-grid"));
@@ -248,18 +250,28 @@ test("runtime numbers retain exact small rates and large integer token counters"
   for (const value of [undefined, null, NaN, Infinity, -1, "100"]) assert.equal(formatRuntimeNumber(value), "—");
 });
 
-test("input and output K formatting preserves single-token precision and never rounds missing counts to zero", () => {
-  for (const [value, expected] of [
-    [0, "0 K"], [1, "0.001 K"], [10, "0.01 K"], [999, "0.999 K"],
-    [1000, "1 K"], [1001, "1.001 K"], [272001, "272.001 K"], [12458632, "12,458.632 K"],
-    [Number.MAX_SAFE_INTEGER, "9,007,199,254,740.991 K"]
-  ]) assert.equal(formatTokenCountK(value), expected);
-  for (const value of [undefined, null, NaN, Infinity, -1, 0.5, "1000", Number.MAX_SAFE_INTEGER + 1]) {
-    assert.equal(formatTokenCountK(value), "—");
+test("usage tables compact input, cache and output like the overview while retaining exact counts", () => {
+  const usage = {
+    ...tokens, requests: 2441, errors: 10, promptTokens: 226591147, cachedTokens: 200783853,
+    cacheWrite: { requests: 2441, tokens: null, observedTokens: 21475725 }, completionTokens: 1336997
+  };
+  const view = renderRuntime({
+    modelStats: { model: usage }, governanceKeys: [{ keyId: "team" }], perKeyStats: { team: usage },
+    analytics: { rollups: { hourly: [{ ...usage, bucketStart: "2026-12-25T08:00:00Z" }] } }
+  });
+  for (const id of ["runtime-models", "runtime-keys", "runtime-analytics"]) {
+    const cells = testing.within(view.container.querySelector(`#${id} tbody tr`));
+    assert.equal(cells.getByText("226.59 M").title, "226,591,147 tokens");
+    assert.equal(cells.getByText("200.78 M").title, "200,783,853 tokens");
+    assert.equal(cells.getByText("21.48 M").title, "21,475,725 tokens");
+    assert.equal(cells.getByText("1.34 M").title, "1,336,997 tokens");
+    assert.ok(cells.getByText("88.6%"));
+    assert.ok(cells.getByText("2,441"));
   }
+  assert.match(formatTokenSummary(usage), /226\.59 M.*200\.78 M.*21\.48 M.*1\.34 M/);
 });
 
-test("overview token counts switch to K and M with at most two rounded decimals", () => {
+test("compact token counts switch to K and M with at most two rounded decimals", () => {
   for (const [value, expected] of [
     [0, "0"], [999, "999"], [1000, "1 K"], [1004, "1 K"], [1005, "1.01 K"], [1234, "1.23 K"], [1500, "1.5 K"],
     [272001, "272 K"], [999994, "999.99 K"], [999995, "1 M"], [1234500, "1.23 M"], [1235000, "1.24 M"],
@@ -325,11 +337,11 @@ test("collapsed models show only a tiered marker while expansion preserves recor
   const rows = view.container.querySelectorAll(".model-breakdown tbody tr");
   assert.equal(rows[0].children[1].textContent, "short <=272K");
   assert.equal(rows[1].children[1].textContent, "long >272K");
-  assert.equal(rows[1].children[3].textContent, "272.001 K");
+  assert.equal(rows[1].children[3].textContent, "272 K");
   assert.equal(rows[1].children[3].querySelector("span").title, "272,001 tokens");
-  assert.equal(rows[1].children[6].textContent, "0.001 K");
+  assert.equal(rows[1].children[6].textContent, "1");
   assert.deepEqual(modelStats, before);
-  assert.match(formatTokenSummary(tokens), /Input Total \(Including Cache\) 1 K.*Output Tokens 0.1 K/);
+  assert.match(formatTokenSummary(tokens), /Input Total \(Including Cache\) 1 K.*Output Tokens 100/);
 });
 
 test("GPT-6.1 Sol card updates explain unrecorded tiers without reclassifying historical usage", () => {
@@ -466,7 +478,7 @@ test("model rows and horizontal tier breakdown expose four token counters, ratio
   const modelSection = view.container.querySelector("#runtime-models");
   const mainRow = modelSection.querySelector("tbody tr");
   assert.deepEqual([...mainRow.children].slice(1).map(cell => cell.textContent), [
-    "8", "2", "1 K", "250", "50", "0.1 K", "25.0%", "0.7500 USD"
+    "8", "2", "1 K", "250", "50", "100", "25.0%", "0.7500 USD"
   ]);
   testing.fireEvent.click(view.getByRole("button", { name: "Expand model-router" }));
   const breakdown = modelSection.querySelector(".model-breakdown");

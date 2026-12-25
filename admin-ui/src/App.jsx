@@ -28,7 +28,7 @@ import {
   validateConfiguredModels,
   verifyAad
 } from "./api.js";
-import { StatCard, Modal, PageSections } from "./components/ui.jsx";
+import { CompactTokenCount, StatCard, Modal, PageSections } from "./components/ui.jsx";
 import { useI18n } from "./i18n.jsx";
 import { createRuntimeLoader } from "./runtime-loader.js";
 import toast from "react-hot-toast";
@@ -52,7 +52,6 @@ import {
   formatBytes,
   formatEstimatedCost,
   formatRuntimeNumber,
-  formatTokenCountCompact,
   getPayloadEditorNote,
   getLogDetails,
   getLocalizedLogEventLabel,
@@ -87,12 +86,6 @@ function loadBundledPricingLibrary() {
       .then((moduleValue) => moduleValue.bundledPricingLibrary);
   }
   return bundledPricingLibraryPromise;
-}
-
-function CompactTokenCount({ value, t }) {
-  const formatted = formatTokenCountCompact(value);
-  const exact = formatRuntimeNumber(value);
-  return <span title={formatted === exact || formatted === "—" ? undefined : `${exact} ${t("runtime.tokenUnit", "tokens")}`}>{formatted}</span>;
 }
 
 function statusLabel(configured, enabled) {

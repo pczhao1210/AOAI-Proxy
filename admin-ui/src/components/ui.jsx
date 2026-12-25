@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { formatList, parseList } from "../utils.js";
+import { formatList, formatRuntimeNumber, formatTokenCountCompact, parseList } from "../utils.js";
 import { useSettingsField } from "../lib/settings-fields.jsx";
 
 const FOCUSABLE_SELECTOR = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -7,6 +7,12 @@ const SectionContext = createContext(null);
 
 export function PageSections({ sections, children }) {
   return <SectionContext.Provider value={sections || null}>{children}</SectionContext.Provider>;
+}
+
+export function CompactTokenCount({ value, t }) {
+  const formatted = formatTokenCountCompact(value);
+  const exact = formatRuntimeNumber(value);
+  return <span title={formatted === exact || formatted === "—" ? undefined : `${exact} ${t("runtime.tokenUnit", "tokens")}`}>{formatted}</span>;
 }
 
 export function StatCard({ label, value, note }) {

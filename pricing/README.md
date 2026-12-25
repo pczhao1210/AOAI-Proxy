@@ -959,9 +959,10 @@ reference cost already includes priced writes; no standalone write-cost column
 or extra budget charge is added.
 
 Reference-cost cards use only the short hint "Cost estimates may be incomplete."
-Input/output counters across the admin runtime views use K (1 K = 1,000 tokens),
-with up to three decimals and raw counts available on hover. Cache counters
-retain token units; stored usage, tier selection and costs are unchanged.
+Overview and usage views show token counts, including cache reads and writes,
+in full below 1,000 and otherwise in K (thousands) or M (millions). Counts
+round to at most two decimals, promoting 1,000 K to 1 M. Hover for exact
+counts. Stored usage, tier selection and costs are unchanged.
 
 The admin checks every configured model whose executable card defines tiers,
 including aliases and custom public IDs. Model-level pricing and persisted

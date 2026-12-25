@@ -133,6 +133,54 @@ test("custom admin HTML injects basename for root and deep links while API misse
   } finally { await context.cleanup(); }
 });
 
+test("Key list separates access, budget percentage and current-period costs without inventing zero balances", async () => {
+  const { MemoryRouter } = await import("react-router");
+  const { ConfigDraftProvider } = await loadAdminModule("/admin-ui/src/lib/config-draft.jsx");
+  const { default: KeysTab } = await loadAdminModule("/admin-ui/src/components/KeysTab.jsx");
+  const zh = JSON.parse(await readFile(new URL("../admin-ui/src/i18n/zh-CN.json", import.meta.url), "utf8"));
+  const config = { apiKeys: [
+    { id: "legacy", budget: { limitAmount: 0 } },
+    { id: "all", modelAccessMode: "all", budget: { limitAmount: 20 } },
+    { id: "empty", modelAccessMode: "selected", allowedModels: [], budget: { limitAmount: 10 } },
+    { id: "scoped", allowedModels: ["one"], budget: { limitAmount: 10 } },
+    { id: "unloaded", budget: { limitAmount: 5 } },
+    { id: "unpriced", budget: { limitAmount: 5 } },
+    { id: "new" }
+  ] };
+  const governanceKeys = [
+    { keyId: "scoped", runtime: { budgetWindow: { spentAmount: 3.526, mediaUnknownCostRequests: 1 } } },
+    { keyId: "legacy", runtime: { budgetWindow: { spentAmount: 0.39203972777777796, textUnknownCostRequests: 1 } } },
+    { keyId: "all", budget: { limitAmount: 10, windowType: "weekly" }, runtime: { known: true, budgetWindow: { spentAmount: 12.53 } } },
+    { keyId: "empty", runtime: { budgetWindow: { spentAmount: 0 } } },
+    { keyId: "unloaded", runtime: { known: false, budgetWindow: { spentAmount: 0 } } },
+    { keyId: "unpriced", runtime: { budgetWindow: { spentAmount: 0, textUnknownCostRequests: 1 } } }
+  ];
+  const loadedConfig = structuredClone(config);
+  loadedConfig.apiKeys.find(key => key.id === "all").budget.limitAmount = 10;
+  const view = renderElement(createElement(MemoryRouter, { initialEntries: ["/keys"] },
+    createElement(ConfigDraftProvider, null, createElement(KeysTab, { config, loadedConfig, governanceKeys, t: key => zh[key] }))));
+  const table = view.getByRole("table");
+  const columns = ["模型访问权限", "预算使用率", "本期总费用"].map(name => view.getByRole("columnheader", { name }).cellIndex);
+  const summary = id => {
+    const cells = view.getByRole("button", { name: id }).closest("tr").cells;
+    return columns.map(index => cells[index].textContent);
+  };
+  assert.deepEqual(summary("legacy"), ["未限制", "未配置预算", "0.3920 USD"]);
+  assert.deepEqual(summary("all"), ["未限制", "125.30%", "12.5300 USD"]);
+  assert.deepEqual(summary("empty"), ["有限制", "0.00%", "0.0000 USD"]);
+  assert.deepEqual(summary("scoped"), ["有限制", "35.26%", "3.5260 USD"]);
+  assert.deepEqual(summary("unloaded").slice(1), ["—", "—"]);
+  assert.deepEqual(summary("unpriced").slice(1), ["—", "—"]);
+  assert.deepEqual(summary("new").slice(1), ["未配置预算", "—"]);
+  assert.match(view.getByText("125.30%").title, /每周.*12\.5300 \/ 10\.00 USD/);
+  assert.match(view.getByText("3.5260 USD").title, /费用估算可能不完整/);
+  assert.match(view.getByText("0.3920 USD").title, /费用估算可能不完整/);
+  assert.equal(table.querySelector("progress"), null);
+  fireEvent.click(view.getByText("显示列"));
+  fireEvent.click(view.getByRole("checkbox", { name: "本期总费用" }));
+  assert.equal(table.textContent.includes("0.3920 USD"), false);
+});
+
 test("Key sheets retain unapplied edits across history navigation and preserve complete objects on apply", async context => {
   const { MemoryRouter, useNavigate, useLocation } = await import("react-router");
   const { act } = await import("@testing-library/react/pure.js");
