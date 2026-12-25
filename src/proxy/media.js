@@ -4,6 +4,8 @@ import { getUpstreamAuthHeaders } from "../auth.js";
 import { acquireRequestGovernance, checkConsumerModelAccess, checkUnmeteredRequestAccess, noteGovernanceError } from "../governance.js";
 import { resolveModelDescriptor } from "../model-catalog.js";
 import { getRequestContext } from "../request-context.js";
+import { beginAttempt } from "../request-tracing.js";
+import { appendStructuredLog } from "../logs.js";
 import { findModel, findUpstream, isPublicRouteEnabled, resolveRoutePlan } from "./routing.js";
 import { applyConfiguredRequestPolicy } from "./request-policy.js";
 import { resolveUpstreamPolicy } from "./reliability.js";
@@ -120,7 +122,9 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
     else if (!upload) headers["content-type"] = "application/json";
     if (req.raw.aborted || reply.raw.destroyed) abort();
     idleTimer = setTimeout(() => controller.abort(mediaError(504, "UPSTREAM_FIRST_BYTE_TIMEOUT", "Media response did not start")), positiveInteger(policy.firstByteTimeoutMs, 90000));
+    const trace = beginAttempt(req, 1);
     const response = await fetch(plan.targetUrl, { method: "POST", headers, body: upstreamBody, redirect: "manual", signal: controller.signal });
+    trace.headers(response);
     finalStatus = response.status;
     if (!response.body) throw mediaError(502, "UPSTREAM_EMPTY_BODY", "Media response body is unavailable");
     const responseHeaders = { "cache-control": "no-store" };
@@ -137,6 +141,8 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
       for (const event of events) {
         let payload;
         try { payload = JSON.parse(event.payload); } catch { continue; }
+        trace.upstream(payload);
+        trace.downstream(payload);
         if (payload?.type === terminalType) {
           terminalSeen = true;
           usageTracker.observe("terminal", payload.usage);
@@ -178,7 +184,9 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
       } }), { signal: controller.signal });
       const collected = Buffer.concat(chunks);
       if (prepared) {
-        reply.code(response.status).headers({ ...responseHeaders, "content-type": "application/json" }).send(prepared.mapResponse(collected, response.headers));
+        const mapped = prepared.mapResponse(collected, response.headers);
+        trace.downstream(mapped);
+        reply.code(response.status).headers({ ...responseHeaders, "content-type": "application/json" }).send(mapped);
       } else {
         let result;
         try { result = JSON.parse(collected.toString("utf8")); } catch {
@@ -192,21 +200,32 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
       reply.raw.writeHead(response.status, responseHeaders);
       await pipeline(Readable.fromWeb(response.body), bounded, reply.raw, { signal: controller.signal });
     }
-    if (jsonChunks && response.ok) {
+    if (jsonChunks) {
+      let result;
       try {
-        const result = JSON.parse(Buffer.concat(jsonChunks).toString("utf8"));
+        result = JSON.parse(Buffer.concat(jsonChunks).toString("utf8"));
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+      }
+      if (result) {
+        trace.upstream(result);
+        if (!response.ok || (!prepared && !speech?.responseFormat)) trace.downstream(result);
+      }
+      if (result && response.ok) {
         if (speechOperation === "transcriptions" && typeof result.durationMilliseconds === "number") {
           usageTracker.observe("speech-duration", { type: "duration", seconds: result.durationMilliseconds / 1000 });
         } else usageTracker.observe("json", result.usage);
-      } catch {}
+      }
     }
     completed = response.ok && !providerErrorSeen;
     if (!completed) {
       failureCode = providerErrorSeen ? "UPSTREAM_PROVIDER_STREAM_ERROR" : "UPSTREAM_HTTP_ERROR";
       failureReason = providerErrorSeen ? "Media upstream returned a provider error" : `Media upstream returned HTTP ${response.status}`;
     }
-    req.log.info({ ...requestContext, source: "proxy", event: response.ok && !providerErrorSeen ? "proxy.media_completed" : "proxy.media_failed", routeKey: clientRouteKey, backendRouteKey, modelId: model.id,
-      status: response.status, responseBytes: bytes, ...usageTracker.snapshot() }, response.ok && !providerErrorSeen ? "media request completed" : "media upstream request failed");
+    appendStructuredLog(completed ? "info" : "warn", { ...requestContext, ...trace.snapshot(), source: "proxy", event: completed ? "proxy.media_completed" : "proxy.media_failed", routeKey: clientRouteKey, backendRouteKey, modelId: model.id,
+      stream: !!sseParser, status: response.status, responseBytes: bytes, ...usageTracker.snapshot(),
+      ...(!completed && { errorCode: failureCode, failureReason }),
+      message: completed ? "media request completed" : "media upstream request failed" });
   } catch (error) {
     const failure = controller.signal.reason instanceof Error ? controller.signal.reason : error;
     finalStatus = failure.status || 502;
@@ -219,10 +238,9 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
     } else if (!reply.raw.destroyed) {
       reply.raw.destroy();
     }
-    req.log.warn({ ...requestContext, source: "proxy", event: "proxy.media_failed", routeKey: clientRouteKey, backendRouteKey, modelId: model?.id,
-      status: failure.status || 502, errorCode: failure.code || "MEDIA_REQUEST_FAILED",
-      failureReason: failure.status ? failure.message : "Media upstream request failed",
-      responseBytes: bytes, ...usageTracker.snapshot(), usageStatus: "partial" }, "media request failed");
+    appendStructuredLog("warn", { ...requestContext, ...req.upstreamAttempt?.snapshot(), source: "proxy", event: "proxy.media_failed", routeKey: clientRouteKey, backendRouteKey, modelId: model?.id,
+      status: finalStatus, errorCode: failureCode, failureReason,
+      responseBytes: bytes, ...usageTracker.snapshot(), usageStatus: "partial", message: "media request failed" });
   } finally {
     clearTimeout(requestTimer);
     clearTimeout(idleTimer);

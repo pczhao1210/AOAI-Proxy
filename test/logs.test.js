@@ -559,6 +559,13 @@ test("Log Analytics records expose correlation, usage, cost, and content as type
   const entry = appendStructuredLog("info", {
     event: "proxy.usage_recorded",
     requestId: "request-1",
+    traceId: "trace-1",
+    apimRequestId: "apim-1",
+    msRequestId: "ms-1",
+    upstreamResponseId: "msg_1",
+    responseId: "resp_1",
+    upstreamStatus: 200,
+    attemptLatencyMs: 12,
     conversationId: "conversation-1",
     sessionId: "session-1",
     consumerKeyId: "consumer-1",
@@ -584,7 +591,14 @@ test("Log Analytics records expose correlation, usage, cost, and content as type
     tableName: "AOAIProxyLogs_CL"
   });
 
-  assert.equal(record.SchemaVersion, 2);
+  assert.equal(record.SchemaVersion, 3);
+  assert.equal(record.TraceId, "trace-1");
+  assert.equal(record.ApimRequestId, "apim-1");
+  assert.equal(record.MsRequestId, "ms-1");
+  assert.equal(record.UpstreamResponseId, "msg_1");
+  assert.equal(record.ResponseId, "resp_1");
+  assert.equal(record.UpstreamStatus, 200);
+  assert.equal(record.AttemptLatencyMs, 12);
   assert.equal(record.ConversationId, "conversation-1");
   assert.equal(record.SessionId, "session-1");
   assert.equal(record.ConsumerKeyId, "consumer-1");
@@ -790,6 +804,158 @@ test("a failed batch does not evict newer queued logs", async (context) => {
   assert.equal(uploadedEvents.includes("test.retry.oldest"), false);
   assert.equal(uploadedEvents.includes("test.retry.new.19"), true);
   configureLogs();
+});
+
+test("lookup finds the complete JSON and SSE retry chain without grouping reused client IDs or capturing arbitrary headers", async context => {
+  let calls = 0;
+  const ctx = await createTestContext({
+    configureConfig(config) {
+      config.proxy.retries = { maxRetries: 1, baseDelayMs: 1 };
+      config.observability.logs.messageContentMode = "summary";
+    },
+    upstreamHandler({ res, body }) {
+      const prefix = body.stream ? "sse" : "json";
+      const retry = ++calls % 2 === 1;
+      res.setHeader("apim-request-id", `${prefix}-${retry ? "first" : "last"}`);
+      res.setHeader("x-ms-secret", "do-not-log-this");
+      if (retry) {
+        res.writeHead(429, { "x-ms-request-id": `ms-${prefix}`, "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { request_id: `error-${prefix}`, message: "retry" } }));
+      } else {
+        res.writeHead(200, { "x-request-id": `provider-${prefix}`, "x-ms-client-request-id": `client-${prefix}`,
+          "x-ms-correlation-request-id": `corr-${prefix}`, "x-ms-region": "East US 2",
+          "content-type": body.stream ? "text/event-stream" : "application/json" });
+        const response = { id: `resp_${prefix}`, object: "response", status: "completed", output: [] };
+        res.end(body.stream ? `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\n`
+          : JSON.stringify(response));
+      }
+      return true;
+    }
+  });
+  context.after(() => ctx.cleanup());
+  const lookup = async id => (await ctx.adminRequest(`/admin/api/logs?view=requests&lookupId=${encodeURIComponent(id)}&limit=1`)).json;
+  for (const stream of [false, true]) {
+    const response = await ctx.publicRequest("/v1/responses", { method: "POST", headers: {
+      "x-request-id": "same-request", "x-ms-client-request-id": stream ? "incoming-sse" : "incoming-json" },
+      json: { model: "gpt-5-mini", input: "hello", stream } });
+    assert.equal(response.status, 200, response.text);
+    assert.equal(response.headers.get("apim-request-id"), null);
+    assert.match(response.text, stream ? /resp_sse/ : /resp_json/);
+  }
+  assert.equal((await lookup("same-request")).total, 2);
+  for (const prefix of ["json", "sse"]) {
+    const [entry] = (await lookup(`${prefix}-first`)).items;
+    assert.equal(entry.outcome, "success");
+    assert.equal(entry.retryCount, 1);
+    assert.equal(entry.clientMsRequestId, `incoming-${prefix}`);
+    assert.ok(entry.traceId && entry.events.every(event => event.traceId === entry.traceId));
+    assert.equal(new Set(entry.events.filter(e => e.attempt === 2).map(e => e.attemptLatencyMs)).size, 1);
+    assert.deepEqual(entry.attempts.map(a => [a.attempt, a.upstreamStatus, a.apimRequestId, a.msRequestId]), [
+      [1, 429, `${prefix}-first`, `ms-${prefix}`], [2, 200, `${prefix}-last`, undefined]
+    ]);
+    assert.equal(entry.attempts[1].msRegion, "East US 2");
+    assert.equal(entry.attempts[1].upstreamResponseId, `resp_${prefix}`);
+    assert.equal(entry.attempts[1].responseId, `resp_${prefix}`);
+    assert.doesNotMatch(JSON.stringify(entry), /do-not-log-this/);
+    for (const id of [entry.traceId, `incoming-${prefix}`, `${prefix}-last`, `resp_${prefix}`, `ms-${prefix}`, `client-${prefix}`, `corr-${prefix}`, `provider-${prefix}`, `error-${prefix}`]) {
+      const result = await lookup(id);
+      assert.equal(result.total, 1, id);
+      assert.equal(result.items[0].traceId, entry.traceId, id);
+    }
+  }
+  for (const id of ["resp_", "RESP_JSON", "do-not-log-this"]) assert.equal((await lookup(id)).total, 0);
+  for (const invalid of ["a&lookupId=b", "x".repeat(257), "%20"]) {
+    assert.equal((await ctx.adminRequest(`/admin/api/logs?view=requests&lookupId=${invalid}`)).status, 400);
+  }
+});
+
+test("failed upstream calls remain searchable without reporting an error envelope as a delivered response", async context => {
+  const ctx = await createTestContext({
+    upstreamHandler({ res }) {
+      res.writeHead(400, { "content-type": "application/json", "request-id": "provider-ref",
+        "x-ms-request-id": "sk-not-a-diagnostic-id", "apim-request-id": "a".repeat(257) });
+      res.end(JSON.stringify({ id: "resp_failed", error: { message: "Rejected", request_id: "error-ref" } }));
+      return true;
+    }
+  });
+  context.after(() => ctx.cleanup());
+  const response = await ctx.publicRequest("/v1/responses", {
+    method: "POST", json: { model: "claude-native", input: "hello" }
+  });
+  assert.equal(response.status, 400, response.text);
+  assert.doesNotMatch(response.text, /"id":"resp_failed"/);
+  const lookup = async id => (await ctx.adminRequest(`/admin/api/logs?view=requests&lookupId=${id}`)).json;
+  const [entry] = (await lookup("error-ref")).items;
+  assert.equal(entry.outcome, "failed");
+  assert.equal(entry.attempts[0].upstreamStatus, 400);
+  assert.equal(entry.providerRequestId, "provider-ref");
+  assert.equal(entry.upstreamResponseId, "resp_failed");
+  assert.equal(entry.responseId, undefined);
+  assert.equal(entry.apimRequestId, undefined);
+  assert.doesNotMatch(JSON.stringify(entry), /sk-not-a-diagnostic-id/);
+  assert.equal((await lookup("provider-ref")).items[0].traceId, entry.traceId);
+});
+
+test("lookup keeps the failed attempt and records a client disconnect during retry backoff", async context => {
+  const ctx = await createTestContext({
+    configureConfig(config) {
+      config.proxy.retries = { maxRetries: 1, baseDelayMs: 5000, maxDelayMs: 5000 };
+    },
+    upstreamHandler({ res }) {
+      res.writeHead(429, { "apim-request-id": "before-disconnect" });
+      res.end("busy");
+      return true;
+    }
+  });
+  context.after(() => ctx.cleanup());
+  const controller = new AbortController();
+  const pending = ctx.publicRequest("/v1/responses", { method: "POST", signal: controller.signal,
+    json: { model: "gpt-5-mini", input: "hello" } });
+  const waitForEntry = async predicate => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const result = await ctx.adminRequest("/admin/api/logs?view=requests&lookupId=before-disconnect");
+      if (predicate(result.json.items[0])) return result.json.items[0];
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.fail("Timed out waiting for the request trace");
+  };
+  const retry = await waitForEntry(entry => entry?.retryCount === 1);
+  controller.abort();
+  await assert.rejects(pending, { name: "AbortError" });
+  const stopped = await waitForEntry(entry => entry?.status === 499);
+  assert.equal(stopped.traceId, retry.traceId);
+  assert.equal(stopped.errorCode, "CLIENT_DISCONNECTED");
+  assert.equal(stopped.attempts.length, 1);
+  assert.equal(stopped.attempts[0].upstreamStatus, 429);
+  assert.equal(ctx.upstreamRequests.length, 1);
+});
+
+test("stream shim lookup uses the actual emitted response ID, not an output item ID", async context => {
+  const ctx = await createTestContext({
+    upstreamHandler({ res }) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      for (const value of [
+        { type: "message_start", message: { id: "msg_example", type: "message", role: "assistant", content: [] } },
+        { type: "content_block_start", index: 0, content_block: { type: "text", id: "item_ignore", text: "" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hello" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+        { type: "message_stop" }
+      ]) res.write(`event: ${value.type}\ndata: ${JSON.stringify(value)}\n\n`);
+      res.end();
+      return true;
+    }
+  });
+  context.after(() => ctx.cleanup());
+  const response = await ctx.publicRequest("/v1/responses", { method: "POST", json: { model: "claude-native", input: "hello", stream: true } });
+  assert.equal(response.status, 200, response.text);
+  assert.match(response.text, /"id":"resp_example"/);
+  const lookup = async id => (await ctx.adminRequest(`/admin/api/logs?view=requests&lookupId=${id}`)).json;
+  const [entry] = (await lookup("resp_example")).items;
+  assert.equal(entry.responseId, "resp_example");
+  assert.equal(entry.upstreamResponseId, "msg_example");
+  assert.equal((await lookup("msg_example")).items[0].traceId, entry.traceId);
+  assert.equal((await lookup("item_ignore")).total, 0);
 });
 
 test("HTTP logs skip successful admin reads and redact warning URLs", async (context) => {

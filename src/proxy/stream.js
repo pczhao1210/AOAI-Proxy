@@ -206,10 +206,15 @@ function createStreamWatchdog(policy, cancellation) {
   };
 }
 
-function createSseWriters(signal) {
+function createSseWriters(signal, trace) {
+  const write = (replyRaw, frame, payload) => {
+    const drain = writeWithBackpressure(replyRaw, frame, signal);
+    trace?.downstream(payload, true);
+    return drain;
+  };
   return {
-    writeSse: (replyRaw, dataObj) => writeWithBackpressure(replyRaw, `data: ${JSON.stringify(dataObj)}\n\n`, signal),
-    writeAnthropicSse: (replyRaw, event) => writeWithBackpressure(replyRaw, `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`, signal),
+    writeSse: (replyRaw, dataObj) => write(replyRaw, `data: ${JSON.stringify(dataObj)}\n\n`, dataObj),
+    writeAnthropicSse: (replyRaw, event) => write(replyRaw, `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`, event),
     writeSseDone: (replyRaw) => writeWithBackpressure(replyRaw, "data: [DONE]\n\n", signal),
     writeSseKeepAlive: (replyRaw) => writeWithBackpressure(replyRaw, ": protocol-shim keep-alive\n\n", signal)
   };
@@ -381,6 +386,7 @@ export async function streamPassthrough({
   onUsage,
   onModel,
   onContent,
+  trace,
   onResponsesSequence
 }) {
   const reader = upstreamResponse.body?.getReader();
@@ -442,6 +448,7 @@ export async function streamPassthrough({
     // Non-object JSON such as `null` carries no protocol state; forward it raw without accounting.
     if (!event || typeof event !== "object" || Array.isArray(event)) return;
 
+    trace?.upstream(event, true);
     const resolvedModel = event.model || event.response?.model || event.message?.model;
     if (typeof resolvedModel === "string" && resolvedModel) onModel?.(resolvedModel);
     recordSseUsage(event, usageState, onUsage);
@@ -483,6 +490,7 @@ export async function streamPassthrough({
         const payload = processPayload(event.payload);
         if (!providerError || forwardProviderErrors) {
           const drain = forwardEvent(event, payload);
+          trace?.downstream(payload, true);
           if (drain) await drain;
           if (backendRouteKey === "responses" && typeof payload?.type === "string") {
             nextResponsesSequence = isResponsesSequenceNumber(payload.sequence_number)
@@ -614,6 +622,7 @@ export async function streamShim({
   onModel,
   onContent,
   onCompatibilityIssue,
+  trace,
   onResponsesSequence
 }) {
   const reader = upstreamResponse.body?.getReader();
@@ -627,7 +636,7 @@ export async function streamShim({
   let terminalFrameWritten = false;
   let clientDisconnected = false;
   const cancellation = createStreamCancellation(reply.raw, reader, () => { clientDisconnected = true; });
-  const { writeSse, writeAnthropicSse, writeSseDone, writeSseKeepAlive } = createSseWriters(cancellation.signal);
+  const { writeSse, writeAnthropicSse, writeSseDone, writeSseKeepAlive } = createSseWriters(cancellation.signal, trace);
   const created = Math.floor(Date.now() / 1000);
   const uid = randomUUID();
   const streamId = `chatcmpl_${uid}`;
@@ -1277,6 +1286,7 @@ export async function streamShim({
         } catch {
           continue;
         }
+        trace?.upstream(evt, true);
         const shimEventIssue = getProtocolShimStreamCompatibilityIssue(evt, {
           sourceProtocol: backendRouteKey,
           targetProtocol: routeKey

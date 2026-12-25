@@ -408,6 +408,7 @@ function buildProbeRecord(requestId, workspaceId, tableName) {
     event: "loganalytics.initialization_probe",
     message: "Log Analytics initialization probe",
     source: "admin",
+    traceId: crypto.randomUUID(),
     requestId,
     conversationId: requestId,
     sessionId: requestId,

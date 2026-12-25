@@ -1,6 +1,7 @@
 import { getConfiguredPricingEntry, getModelCardPricing } from "../../src/model-card.js";
 import { effectiveChannelModel, sameBinding } from "../../src/channel-bindings.js";
 import { compilePricingPolicy } from "../../src/token-pricing.js";
+import { LOOKUP_IDS } from "../../src/request-tracing.js";
 
 export const REDACTED_SECRET_VALUE = "__AOAI_PROXY_REDACTED__";
 
@@ -241,6 +242,8 @@ export const DEFAULT_LOG_FILTERS = {
   event: "",
   modelId: "",
   requestId: "",
+  lookupId: "",
+  lookback: "",
   recordSource: "memory",
   operationId: "",
   connectionId: "",
@@ -608,6 +611,9 @@ export function getLogMessage(entry) {
 
 export function getLogDetails(entry) {
   const details = { ...(entry?.fields || {}) };
+  for (const key of [...LOOKUP_IDS, "attempt", "upstreamStatus", "attemptLatencyMs", "msRegion"]) {
+    if (entry?.[key] != null && entry[key] !== "") details[key] = entry[key];
+  }
   if (entry?.clientIp) details.clientIp = entry.clientIp;
   if (entry?.forwardedFor) details.forwardedFor = entry.forwardedFor;
   if (entry?.userAgent) details.userAgent = entry.userAgent;
@@ -640,6 +646,7 @@ export function buildLogSummaryText(entry, t, formatDateTimeFn = formatDateTime)
     entry?.ts ? `${t("logs.meta.time", "Time")}: ${formatDateTimeFn(entry.ts)}` : "",
     entry?.source ? `${t("logs.meta.source", "Source")}: ${getLocalizedLogSourceLabel(entry.source, t)}` : "",
     entry?.requestId ? `${t("logs.meta.requestId", "Request ID")}: ${entry.requestId}` : "",
+    entry?.traceId ? `${t("logs.trace.traceId", "Trace ID")}: ${entry.traceId}` : "",
     ...["connectionId", "operationId", "configRevision", "eventUid"].filter(key => entry?.fields?.[key]).map(key => `${key}: ${entry.fields[key]}`),
     entry?.azureRequestId ? `${t("logs.meta.azureRequestId", "Azure Request ID")}: ${entry.azureRequestId}` : "",
     entry?.modelId ? `${t("logs.meta.model", "Model")}: ${entry.modelId}` : "",

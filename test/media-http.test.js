@@ -27,10 +27,13 @@ test("multipart preserves JSON-typed field text and handles uploads beyond a str
     assert.equal(response.status, 200, response.text);
     assert.equal(received.get("definition"), jsonText);
     assert.deepEqual(Buffer.from(await received.get("file").arrayBuffer()), Buffer.alloc(80 * 1024, 0xfe));
+    const logs = await ctx.adminRequest("/admin/api/logs?view=requests&lookupId=media-transcription");
+    assert.equal(logs.json.items[0].modelId, "transcribe");
+    assert.equal(logs.json.items[0].attempts[0].apimRequestId, "media-transcription");
   }, { upstreamHandler: async ({ req, res, rawBody }) => {
     if (req.url !== "/v1/audio/transcriptions") return false;
     received = await new Response(rawBody, { headers: { "content-type": req.headers["content-type"] } }).formData();
-    res.writeHead(200, { "content-type": "text/plain" });
+    res.writeHead(200, { "content-type": "text/plain", "apim-request-id": "media-transcription" });
     res.end("transcript");
     return true;
   } });

@@ -93,6 +93,8 @@ test("initialization creates the custom table and Direct DCR before uploading a 
   assert.equal(uploaded.endpoint, "https://proxy-dce.eastus-1.ingest.monitor.azure.com");
   assert.equal(uploaded.record.Event, "loganalytics.initialization_probe");
   assert.equal(uploaded.record.RequestId, result.probe.requestId);
+  assert.equal(uploaded.record.SchemaVersion, 3);
+  assert.ok(uploaded.record.TraceId);
 
   const tablePut = fixture.calls.find((call) => call.method === "PUT" && call.path.includes("/tables/"));
   const dcrPut = fixture.calls.find((call) => call.method === "PUT" && call.path.includes("/dataCollectionRules/"));
@@ -143,7 +145,7 @@ test("initialization refuses to overwrite an existing unowned DCR", async () => 
 });
 
 test("initialization adds only missing columns to an existing DCR-based custom table", async () => {
-  const existingColumns = LOG_ANALYTICS_COLUMNS.slice(0, -1).map(({ name, type }) => ({ name, type }));
+  const existingColumns = LOG_ANALYTICS_COLUMNS.slice(0, LOG_ANALYTICS_COLUMNS.findIndex(column => column.name === "TraceId"));
   const fixture = createArmFixture({
     existingTable: {
       properties: {
@@ -169,7 +171,10 @@ test("initialization adds only missing columns to an existing DCR-based custom t
 
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.resources.table.action, "updated");
-  assert.deepEqual(result.resources.table.addedColumns, [LOG_ANALYTICS_COLUMNS.at(-1).name]);
+  assert.ok(result.resources.table.addedColumns.includes("ApimRequestId"));
+  assert.ok(result.resources.table.addedColumns.includes("ResponseId"));
+  assert.ok(result.resources.table.addedColumns.includes("TraceId"));
+  assert.equal(result.resources.table.addedColumns.includes("AzureRequestId"), false);
   const tablePut = fixture.calls.find((call) => call.method === "PUT" && call.path.includes("/tables/"));
   assert.equal(tablePut.body.properties.schema.columns.length, LOG_ANALYTICS_COLUMNS.length);
   assert.equal(tablePut.body.properties.retentionInDays, 30);
@@ -207,7 +212,7 @@ test("initialization reconciles an existing AOAI Proxy-managed DCR", async () =>
     existingDcr: {
       id: `${dceId}/../dataCollectionRules/aoai-proxy-logs`,
       location: "eastus",
-      tags: { "aoai-proxy-managed": "true", costCenter: "shared-ai" },
+      tags: { "aoai-proxy-managed": "true", "aoai-proxy-schema": "2", costCenter: "shared-ai" },
       properties: {
         dataCollectionEndpointId: dceId,
         destinations: { logAnalytics: [{ workspaceResourceId: workspaceId }] },
@@ -230,6 +235,9 @@ test("initialization reconciles an existing AOAI Proxy-managed DCR", async () =>
   assert.equal(fixture.calls.filter((call) => call.method === "PUT" && call.path.includes("/dataCollectionRules/")).length, 1);
   const dcrPut = fixture.calls.find((call) => call.method === "PUT" && call.path.includes("/dataCollectionRules/"));
   assert.equal(dcrPut.body.tags.costCenter, "shared-ai");
+  assert.equal(dcrPut.body.tags["aoai-proxy-schema"], "3");
+  const columns = dcrPut.body.properties.streamDeclarations["Custom-AOAIProxyLogs"].columns;
+  assert.deepEqual(columns, LOG_ANALYTICS_COLUMNS);
   const workspacePermissionRead = fixture.calls.find((call) => call.method === "GET" && call.path.endsWith("/workspaces/proxy-logs/providers/Microsoft.Authorization/permissions"));
   assert.ok(workspacePermissionRead);
 });

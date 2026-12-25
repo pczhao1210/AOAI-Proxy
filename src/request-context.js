@@ -1,4 +1,5 @@
-const MAX_CORRELATION_ID_LENGTH = 256;
+import { randomUUID } from "node:crypto";
+import { MAX_CORRELATION_ID_LENGTH, traceValue } from "./request-tracing.js";
 
 function normalizeHeaderValue(value) {
   const candidate = Array.isArray(value) ? value[0] : value;
@@ -27,6 +28,9 @@ export function resolveRequestContext(req) {
 
 export function attachRequestContext(req) {
   const context = resolveRequestContext(req);
+  context.traceId = randomUUID();
+  const clientMsRequestId = traceValue(req.headers?.["x-ms-client-request-id"]);
+  if (clientMsRequestId) context.clientMsRequestId = clientMsRequestId;
   req.requestContext = context;
   return context;
 }

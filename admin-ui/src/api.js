@@ -222,7 +222,7 @@ export async function fetchLogs(params = {}) {
   if (Array.isArray(params.level) && params.level.length > 0) {
     search.set("level", params.level.join(","));
   }
-  ["event", "excludeEvent", "modelId", "keyId", "requestId", "keyword", "since", "limit", "recordSource", "connectionId", "operationId", "configRevision"].forEach((key) => {
+  ["event", "excludeEvent", "modelId", "keyId", "requestId", "lookupId", "keyword", "since", "limit", "recordSource", "connectionId", "operationId", "configRevision"].forEach((key) => {
     const value = params[key];
     if (value != null && value !== "") {
       search.set(key, String(value));

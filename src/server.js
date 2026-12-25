@@ -30,6 +30,7 @@ import { resolveApiConsumer, filterModelsForConsumer, getGovernanceSnapshot } fr
 import { getPricingLibraryStatus, listPricingDefinitions, syncPricingDefinitionsFromGitHub } from "./pricing-library.js";
 import { getRequestNetworkContext } from "./request-network.js";
 import { attachRequestContext, getRequestContext } from "./request-context.js";
+import { MAX_CORRELATION_ID_LENGTH } from "./request-tracing.js";
 import { closeSharedPostgresPools } from "./postgres.js";
 import { closeChannelCredentials, copilotRuntime } from "./copilot-runtime.js";
 import { registerCopilotAdmin } from "./copilot-admin.js";
@@ -698,6 +699,7 @@ app.addHook("onResponse", async (req, reply) => {
       ? "request rejected by authentication"
       : status >= 400 ? "request completed with error" : "request completed",
     ...getRequestContext(req),
+    ...req.upstreamAttempt?.snapshot(),
     method: req.method,
     url: rawUrl,
     status,
@@ -1196,6 +1198,13 @@ app.post("/admin/api/stats/models/reset", async (_req, reply) => {
 
 app.get("/admin/api/logs", async (req, reply) => {
   reply.header("Cache-Control", "no-store");
+  const lookupId = req.query?.lookupId;
+  if (lookupId != null && (typeof lookupId !== "string" || !lookupId.trim() || lookupId.trim().length > MAX_CORRELATION_ID_LENGTH)) {
+    return reply.code(400).send({ error: `Provide a single non-empty lookupId of at most ${MAX_CORRELATION_ID_LENGTH} characters.` });
+  }
+  if (req.query?.view === "operations" && lookupId) {
+    return reply.code(400).send({ error: "Correlation ID lookup does not apply to channel operations." });
+  }
   if (req.query?.view === "operations" && req.query?.keyId) {
     return reply.code(400).send({ error: "Key filters apply to request, event and access logs, not channel operations." });
   }

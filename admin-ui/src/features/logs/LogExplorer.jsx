@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useSearchParams } from "react-router";
 import LogTable, { LogDetail } from "../../components/LogTable.jsx";
 import Sheet from "../../components/ui/Sheet.jsx";
+import { TraceDetails } from "./TraceLookup.jsx";
 
 export default function LogExplorer(props) {
   const [params, setParams] = useSearchParams();
@@ -37,6 +38,7 @@ export default function LogExplorer(props) {
         <h3>{props.t("ui.routeChain")}</h3>
         <p>{["consumerKeyId", "modelId", "canonicalModelId", "channelId", "sourceModelId", "backendRouteKey", "actualModelName"]
           .map(key => entry[key] || entry.fields?.[key] || entry.events?.findLast(event => event[key])?.[key] || props.t("ui.unknown")).join(" → ")}</p>
+        {props.view === "requests" && <TraceDetails entry={entry} lookback={props.lookback} t={props.t} />}
         <LogDetail entry={entry} requestView={props.view === "requests"} helpers={props} />
         <p className="muted">{props.t("ui.bodyUnavailable")}</p>
       </> : null}

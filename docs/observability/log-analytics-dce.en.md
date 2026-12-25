@@ -71,7 +71,7 @@ Management-plane contributor access does not grant `Telemetry/Write`. Azure RBAC
 
 Initialization is idempotent. Existing tables receive only missing columns; type conflicts stop the operation without deleting or rebuilding the table. An existing DCR is updated only when it has the AOAI Proxy management tag and targets the same workspace and DCE.
 
-After upgrading from an earlier version, run **Initialize And Test** again. The current schema v2 incrementally adds `UsageSource`, `UsageEstimated`, and `UsageEstimationReason` and synchronizes the managed DCR; the table does not need to be rebuilt.
+**After upgrading, run Initialize And Test again and save the configuration.** Schema v3 retains the v2 usage and correlation columns, adds missing trace columns and updates the managed DCR input stream. It neither rebuilds the table nor backfills old rows. For a manually managed DCR, update both the table and the input stream to match [LOG_ANALYTICS_COLUMNS](../../src/logs.js).
 
 A successful Logs Ingestion API response can precede query visibility by a short ingestion delay.
 
@@ -114,30 +114,36 @@ Reaching either queue bound evicts the oldest records; a record larger than the 
 
 ## Correlation IDs
 
-Supported request headers:
+In **Request logs → Requests**, paste a complete ID and press Enter. Matching is case-sensitive and does not search payloads. A match on any attempt returns all retained events for the request. Open details to copy an ID, click it to look it up, or copy the entire chain. For example, searching the `apim-request-id` of a 429 followed by a successful retry also shows the second response and the final success.
 
-```text
-x-request-id
-x-conversation-id
-x-session-id
-x-correlation-id
-```
+| Log Analytics columns | Source |
+| --- | --- |
+| `TraceId` | A proxy-generated UUID per HTTP request, stable across retries. Use it to isolate one call when a client reuses IDs. |
+| `RequestId`, `ConversationId`, `SessionId` | Client `x-request-id`, `x-conversation-id`, `x-session-id`, respectively. Request ID defaults to the Fastify ID. Conversation and session fall back to each other, then `x-correlation-id`, then the request ID. |
+| `ClientMsRequestId` | Incoming `x-ms-client-request-id`, separate from the upstream response header. |
+| `ApimRequestId`, `MsRequestId`, `MsClientRequestId`, `MsCorrelationRequestId` | Upstream `apim-request-id`, `x-ms-request-id`, `x-ms-client-request-id`, `x-ms-correlation-request-id`, respectively. |
+| `UpstreamRequestId`, `ProviderRequestId`, `AzureRequestId` | Upstream `x-request-id` (falls back to `request-id`), original `request-id`, and request ID from an error. |
+| `UpstreamResponseId`, `ResponseId` | Original upstream ID and the response ID emitted to the client. Conversion can change IDs. Text SSE uses response or message IDs, not tool or output item IDs. |
 
-`RequestId` uses `x-request-id`, then the Fastify request ID. `ConversationId` and `SessionId` fall back to each other, then `x-correlation-id`, and finally `RequestId`. All three are top-level Log Analytics columns.
+`Attempt` starts at 1. `proxy.upstream_retry` records the attempt being retried. `UpstreamStatus` is the observed HTTP response status, and `AttemptLatencyMs` excludes subsequent backoff. `Status` belongs to the event. `MsRegion` (`x-ms-region`), `ChannelId`, `CanonicalModelId` and `SourceModelId` are context, not lookup IDs.
 
-## KQL examples
+Tracing covers text JSON, SSE and HTTP media without enabling full bodies or header logging or changing forwarding. Only the listed headers are collected for tracing, not arbitrary `x-ms-*` headers. New IDs are limited to 256 characters; malformed, credential-like or unobserved values are omitted. Error and media JSON extraction is size-limited. Tracing does not buffer binary data or raw streams.
 
-Trace one request:
+### Local lookup and native Foundry logs
+
+- `GET /admin/api/logs?view=requests&lookupId=apim-example&since=2026-01-01T00:00:00Z` filters by request time and returns `items[].traceId`, `attempts[]` and `events[]`. Combine with model, key and outcome filters. Ungrouped queries match only the event's own IDs. The default search covers this instance's memory; restarts and entry or byte limits can remove evidence.
+- In request details, select **Copy Foundry KQL** on an upstream attempt. Paste the query into **Logs** in the Log Analytics workspace receiving [Foundry resource diagnostics](https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging). The proxy only copies the query. It does not open Azure Portal, read the workspace or require a proxy DCE.
+- Each attempt uses its own `apim-request-id` response header to match `CorrelationId`. The button is absent if that header is missing; other IDs are never substituted. The query uses the selected time range, defaulting to 7 days for **All retained logs**. Results depend on enabled Foundry categories (such as `RequestResponse` and `AzureOpenAIRequestUsage`), ingestion delay and retention.
 
 ```kusto
-AOAIProxyLogs_CL
-| where RequestId == "<request-id>"
+AzureDiagnostics
+| where TimeGenerated > ago(7d)
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where CorrelationId == "<apim-request-id>"
 | order by TimeGenerated asc
-| project TimeGenerated, Event, Level, ModelId, ActualModelName,
-          UsageSource, UsageEstimated, UsageEstimationReason,
-          PromptTokens, CompletionTokens, TotalTokens, EstimatedCostAmount,
-          RequestPreview, ResponsePreview
 ```
+
+## Manual KQL examples for proxy logs exported through a DCE
 
 Aggregate usage and cost by conversation:
 
@@ -145,8 +151,9 @@ Aggregate usage and cost by conversation:
 AOAIProxyLogs_CL
 | where Event == "proxy.usage_recorded"
 | where ConversationId == "<conversation-id>" or SessionId == "<session-id>"
-| summarize Requests=dcount(RequestId),
-            EstimatedRequests=dcountif(RequestId, UsageEstimated),
+| extend CallId = iff(isempty(TraceId), RequestId, TraceId)
+| summarize Requests=dcount(CallId),
+            EstimatedRequests=dcountif(CallId, UsageEstimated),
             PromptTokens=sum(PromptTokens),
             CompletionTokens=sum(CompletionTokens),
             EstimatedCost=sum(EstimatedCostAmount)

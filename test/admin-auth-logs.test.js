@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { waitFor } from "@testing-library/dom";
+import { buildFoundryQuery } from "../admin-ui/src/features/logs/trace-query.js";
+import en from "../admin-ui/src/i18n/en.json" with { type: "json" };
 import { DEFAULT_LOG_FILTERS, getValueByPath } from "../admin-ui/src/utils.js";
 import { fireEvent, loadAdminModule, renderAdminComponent, renderElement, renderWorkspace, setupWorkspaceFormTests } from "./lib/admin-workspace-form.js";
 
@@ -29,6 +31,72 @@ function opsProps(config, loggingRuntime, overrides = {}) {
 function renderOps(config, loggingRuntime, overrides = {}) {
   return renderAdminComponent("/admin-ui/src/components/OpsTab.jsx", opsProps(config, loggingRuntime, overrides));
 }
+
+test("Foundry KQL only uses a valid APIM request ID and a supported time range", () => {
+  const query = buildFoundryQuery("APIM-123", "1h) | take 1");
+  assert.equal(query, `AzureDiagnostics
+| where TimeGenerated > ago(7d)
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where CorrelationId == "APIM-123"
+| order by TimeGenerated asc`);
+  for (const id of [undefined, "", "[REDACTED]", 'req-"\n| take 1']) {
+    assert.equal(buildFoundryQuery(id, "1h"), "");
+  }
+});
+
+test("request lookup preserves filters and never treats arbitrary search text as a Foundry correlation ID", async () => {
+  const { default: OpsTab } = await loadAdminModule("/admin-ui/src/components/OpsTab.jsx");
+  let filters = { ...DEFAULT_LOG_FILTERS, modelId: "model" };
+  const form = () => createElement(OpsTab, opsProps({}, {}, {
+    logFilters: filters, setLogFilters: update => { filters = update(filters); },
+    logs: { view: "requests", total: 1, items: [{ id: "old", requestId: "stale", events: [] }] }
+  }));
+  const view = renderElement(form());
+  const input = view.getByRole("searchbox", { name: "Look up a correlation ID" });
+  fireEvent.change(input, { target: { value: "  APIM-1  " } });
+  fireEvent.change(view.getByLabelText("Lookup time range"), { target: { value: "15m" } });
+  fireEvent.submit(input.form);
+  view.rerender(form());
+  assert.equal(filters.lookupId, "APIM-1");
+  assert.equal(filters.lookback, "15m");
+  assert.equal(filters.modelId, "model");
+  assert.equal(view.queryByText("stale"), null);
+  assert.equal(view.queryByRole("button", { name: /KQL/ }), null);
+  assert.equal(view.queryByRole("link", { name: /Log Analytics/ }), null);
+  fireEvent.click(view.getByRole("button", { name: "Clear ID" }));
+  assert.equal(filters.lookupId, "");
+  assert.equal(filters.lookback, "15m");
+});
+
+test("trace details copy Foundry KQL for the selected attempt only, without a workspace or ID fallback", async context => {
+  const { MemoryRouter, useLocation } = await import("react-router");
+  const { TraceDetails } = await loadAdminModule("/admin-ui/src/features/logs/TraceLookup.jsx");
+  const copied = [];
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: text => copied.push(text) } });
+  context.after(() => { delete navigator.clipboard; });
+  const entry = { requestId: "client", traceId: "unique", apimRequestId: "last", attempts: [
+    { attempt: 1, apimRequestId: "first", upstreamStatus: 429, retry: true },
+    { attempt: 2, msRequestId: "ms-only", upstreamStatus: 503, retry: true },
+    { attempt: 3, apimRequestId: "last", responseId: "resp_final", upstreamStatus: 200, attemptLatencyMs: 0 }
+  ] };
+  function Location() { return createElement("output", null, useLocation().search); }
+  const view = renderElement(createElement(MemoryRouter, { initialEntries: ["/logs?detail=unique&requestId=client&lookback=1h"] },
+    createElement(TraceDetails, { entry, lookback: "1h", t: key => en[key] }), createElement(Location)));
+  fireEvent.click(view.getAllByRole("button", { name: "Copy APIM Request ID" })[0]);
+  fireEvent.click(view.getByRole("button", { name: "Copy all IDs" }));
+  assert.equal(copied[0], "first");
+  assert.match(copied[1], /HTTP 429.*Retry scheduled[\s\S]+first[\s\S]+HTTP 200.*0 ms[\s\S]+resp_final/);
+  const queries = view.getAllByRole("button", { name: "Copy Foundry KQL" });
+  assert.equal(queries.length, 2);
+  assert.equal(view.queryByRole("link"), null);
+  queries.forEach(button => fireEvent.click(button));
+  assert.match(copied[2], /^AzureDiagnostics\n.*ago\(1h\)[\s\S]*CorrelationId == "first"/);
+  assert.doesNotMatch(copied[2], /last|unique|ms-only|resp_final|_CL/);
+  assert.match(copied[3], /CorrelationId == "last"/);
+  assert.doesNotMatch(copied[3], /first/);
+  fireEvent.click(view.getByRole("button", { name: "first" }));
+  assert.equal(view.container.querySelector("output").textContent, "?lookback=1h&lookupId=first");
+});
 
 test("auth log recording defaults off and changes only its config field", () => {
   const view = renderWorkspace({}, "workspace-logging");

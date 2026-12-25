@@ -78,6 +78,7 @@ import {
 } from "./governance.js";
 import { getRequestNetworkContext } from "./request-network.js";
 import { getRequestContext } from "./request-context.js";
+import { beginAttempt, traceValue } from "./request-tracing.js";
 
 const DEFAULT_MAX_RESPONSE_BODY_BYTES = 50 * 1024 * 1024;
 const TEXT_PROTOCOL_ROUTE_KEYS = new Set(["chat/completions", "responses", "messages"]);
@@ -289,6 +290,10 @@ export async function proxyRequest({
   let isStream = false;
   let governanceLease = null;
   let log = req.log.child(requestContext);
+  const logRetry = (fields, message) => appendStructuredLog("warn", {
+    ...requestContext, ...fields, ...req.upstreamAttempt.snapshot(),
+    source: "upstream", event: "proxy.upstream_retry", stream: isStream, message
+  });
   const finishTiming = ({ status = null, outcome = "", errorCode = "", source = "proxy" } = {}) => {
     if (!timing.enabled) {
       return;
@@ -1142,7 +1147,7 @@ export async function proxyRequest({
       }
     });
   };
-  const emitRequestCompleted = ({ responsePayload, status, attempt }) => {
+  const emitRequestCompleted = ({ responsePayload, status }) => {
     const responseContentSnapshot = buildContentLogSnapshot(responsePayload, { ...contentLogOptions, kind: "responseBody" });
     const responseLogFields = buildContentSnapshotFields("response", responseContentSnapshot);
     recordEstimatedUsageIfMissing(responseContentSnapshot.bytes, "upstream_usage_missing");
@@ -1156,7 +1161,7 @@ export async function proxyRequest({
       routeKey,
       backendRouteKey,
       stream: false,
-      attempt,
+      ...req.upstreamAttempt.snapshot(),
       status,
       usageAvailable: usageRecorded,
       usageSource,
@@ -1165,6 +1170,20 @@ export async function proxyRequest({
       latencyMs: Date.now() - startAt,
       message: "proxy request completed"
     });
+  };
+  const finishClientDisconnect = (streamFields = {}) => {
+    const failure = { status: 499, errorCode: "CLIENT_DISCONNECTED" };
+    emitInfoLog({
+      ...requestContext,
+      ...streamFields,
+      ...req.upstreamAttempt.snapshot(),
+      ...failure,
+      stream: isStream,
+      event: isStream ? "proxy.stream_client_disconnected" : "proxy.client_disconnected",
+      latencyMs: Date.now() - startAt,
+      message: isStream ? "client disconnected during stream" : "client disconnected before response"
+    });
+    finishTiming({ ...failure, outcome: "client_disconnected", source: "client" });
   };
 
   try {
@@ -1279,6 +1298,7 @@ export async function proxyRequest({
       };
 
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const trace = beginAttempt(req, attempt);
         timing.upstreamAttempts = Math.max(timing.upstreamAttempts, attempt);
         markTiming(timing, "upstreamRequestAt");
         let upstreamResponse;
@@ -1293,23 +1313,22 @@ export async function proxyRequest({
             timeoutLabel: "first byte",
             signal: upstreamAbortController.signal
           });
+          trace.headers(upstreamResponse);
           markTiming(timing, "upstreamHeadersAt");
         } catch (error) {
           const classified = classifyFetchError(error);
           if (classified.code === "CLIENT_DISCONNECTED") {
-            finishTiming({ status: 499, outcome: "client_disconnected", errorCode: classified.code, source: "client" });
-            return;
+            return finishClientDisconnect();
           }
           if (shouldRetryUpstream(policy, attempt, { classified })) {
             const backoffMs = computeBackoffMs(policy, attempt);
-            log.warn({ source: "upstream", requestId, modelId, routeKey, attempt, backoffMs, errorCode: classified.code }, "stream fetch retry");
+            logRetry({ backoffMs, errorCode: classified.code }, "stream fetch retry");
             try {
               await sleep(backoffMs, upstreamAbortController.signal);
             } catch (abortError) {
               const aborted = classifyFetchError(abortError);
               if (aborted.code === "CLIENT_DISCONNECTED") {
-                finishTiming({ status: 499, outcome: "client_disconnected", errorCode: aborted.code, source: "client" });
-                return;
+                return finishClientDisconnect();
               }
               throw abortError;
             }
@@ -1330,7 +1349,7 @@ export async function proxyRequest({
             routeKey,
             backendRouteKey,
             includeReasoningEncryptedContent: includeEncryptedContent,
-            attempt,
+            ...trace.snapshot(),
             status: classified.status || 502,
             event: "proxy.stream_fetch_failed",
             errorCode: classified.code,
@@ -1363,19 +1382,17 @@ export async function proxyRequest({
             nativeErrorBodyAvailable = false;
             const readFailure = classifyFetchError(readError);
             if (readFailure.code === "CLIENT_DISCONNECTED") {
-              finishTiming({ status: 499, outcome: "client_disconnected", errorCode: readFailure.code, source: "client" });
-              return;
+              return finishClientDisconnect();
             }
             if (!credentialRejected && shouldRetryUpstream(policy, attempt, { classified: readFailure })) {
               const backoffMs = computeBackoffMs(policy, attempt);
-              log.warn({ source: "upstream", requestId, modelId, routeKey, attempt, backoffMs, errorCode: readFailure.code }, "stream retry on HTTP error body read failure");
+              logRetry({ backoffMs, errorCode: readFailure.code }, "stream retry on HTTP error body read failure");
               try {
                 await sleep(backoffMs, upstreamAbortController.signal);
               } catch (abortError) {
                 const aborted = classifyFetchError(abortError);
                 if (aborted.code === "CLIENT_DISCONNECTED") {
-                  finishTiming({ status: 499, outcome: "client_disconnected", errorCode: aborted.code, source: "client" });
-                  return;
+                  return finishClientDisconnect();
                 }
                 throw abortError;
               }
@@ -1385,16 +1402,16 @@ export async function proxyRequest({
           }
           const classified = classifyHttpStatus(upstreamResponse.status);
           const retryable = !credentialRejected && shouldRetryUpstream(policy, attempt, { status: upstreamResponse.status });
+          if (nativeErrorBodyAvailable) trace.httpError(detail, nativeErrorPassthrough && !retryable);
           if (retryable) {
             const backoffMs = computeBackoffMs(policy, attempt);
-            log.warn({ source: "upstream", requestId, modelId, routeKey, attempt, backoffMs, status: upstreamResponse.status, errorCode: classified.code }, "stream upstream retry on status");
+            logRetry({ backoffMs, status: upstreamResponse.status, errorCode: classified.code }, "stream upstream retry on status");
             try {
               await sleep(backoffMs, upstreamAbortController.signal);
             } catch (abortError) {
               const aborted = classifyFetchError(abortError);
               if (aborted.code === "CLIENT_DISCONNECTED") {
-                finishTiming({ status: 499, outcome: "client_disconnected", errorCode: aborted.code, source: "client" });
-                return;
+                return finishClientDisconnect();
               }
               throw abortError;
             }
@@ -1414,7 +1431,7 @@ export async function proxyRequest({
               modelId,
               routeKey,
               backendRouteKey,
-              attempt,
+              ...trace.snapshot(),
               status: upstreamResponse.status,
               event: "proxy.native_error_passthrough",
               errorCode: classified.code,
@@ -1449,7 +1466,7 @@ export async function proxyRequest({
             modelId,
             routeKey,
             backendRouteKey,
-            attempt,
+            ...trace.snapshot(),
             status: upstreamResponse.status,
             event: "proxy.stream_upstream_failed",
             errorCode: classified.code,
@@ -1469,7 +1486,7 @@ export async function proxyRequest({
         let nextResponsesSequence = 0;
         const onResponsesSequence = (sequenceNumber) => { nextResponsesSequence = sequenceNumber; };
         const streamOptions = {
-          upstreamResponse, reply, modelId, backendRouteKey, policy,
+          upstreamResponse, reply, modelId, backendRouteKey, policy, trace,
           onFirstChunk: () => {
             markTiming(timing, "firstChunkAt");
             startStreamingResponse();
@@ -1533,7 +1550,7 @@ export async function proxyRequest({
               modelId,
               routeKey,
               backendRouteKey,
-              attempt,
+              ...trace.snapshot(),
               status: classified.status,
               event: "proxy.stream_empty",
               errorCode: classified.code,
@@ -1566,7 +1583,7 @@ export async function proxyRequest({
               routeKey,
               backendRouteKey,
               stream: true,
-              attempt,
+              ...trace.snapshot(),
               status: 200,
               usageAvailable: usageRecorded,
               usageSource,
@@ -1587,34 +1604,17 @@ export async function proxyRequest({
         const classified = classifyFetchError(streamResult.error);
         if (streamResult.clientDisconnected || classified.code === "CLIENT_DISCONNECTED") {
           const { collectedResponse, responseLogFields } = finalizeStreamObservation("client_disconnected_before_usage");
-          emitInfoLog({
-            ...requestContext,
+          return finishClientDisconnect({
             ...requestLogFields,
             ...responseLogFields,
             responseBytes: collectedResponse.observedBytes,
             responseTruncated: collectedResponse.truncated || responseLogFields.responseTruncated,
-            modelId,
             actualModelName: resolvedUpstreamModel,
-            event: "proxy.stream_client_disconnected",
-            routeKey,
-            backendRouteKey,
-            stream: true,
-            attempt,
-            status: 499,
             usageAvailable: usageRecorded,
             usageSource,
             usageEstimated,
-            usageEstimationReason,
-            latencyMs: Date.now() - startAt,
-            message: "client disconnected during stream"
+            usageEstimationReason
           });
-          finishTiming({
-            status: 499,
-            outcome: "client_disconnected",
-            errorCode: "CLIENT_DISCONNECTED",
-            source: "client"
-          });
-          return;
         }
         const canRetry = shouldRetryUpstream(policy, attempt, {
           classified,
@@ -1622,14 +1622,13 @@ export async function proxyRequest({
         });
         if (canRetry) {
           const backoffMs = computeBackoffMs(policy, attempt);
-          log.warn({ source: "upstream", requestId, modelId, routeKey, attempt, backoffMs, errorCode: classified.code }, "stream retry before first chunk");
+          logRetry({ backoffMs, errorCode: classified.code }, "stream retry before first chunk");
           try {
             await sleep(backoffMs, upstreamAbortController.signal);
           } catch (abortError) {
             const aborted = classifyFetchError(abortError);
             if (aborted.code === "CLIENT_DISCONNECTED") {
-              finishTiming({ status: 499, outcome: "client_disconnected", errorCode: aborted.code, source: "client" });
-              return;
+              return finishClientDisconnect();
             }
             throw abortError;
           }
@@ -1671,7 +1670,8 @@ export async function proxyRequest({
           source: providerError ? "provider" : "upstream",
           requestId,
           ...requestNetworkContext,
-          azureRequestId: providerError?.azureRequestId || "",
+          azureRequestId: traceValue(providerError?.azureRequestId),
+          ...trace.snapshot(),
           modelId,
           event: providerError ? "proxy.stream_provider_error" : "proxy.stream_failed",
           routeKey,
@@ -1717,15 +1717,16 @@ export async function proxyRequest({
       bodyText,
       policy,
       onCredentialRejected: noticeRejectedCredential,
+      startAttempt: attempt => beginAttempt(req, attempt),
       logMeta: { source: "upstream", requestId, modelId, routeKey, backendRouteKey },
-      log,
+      log: { warn: logRetry },
       signal: upstreamAbortController.signal
     });
+    const trace = req.upstreamAttempt;
     timing.upstreamAttempts = fetchResult.attempt || timing.upstreamAttempts;
     if (!fetchResult.ok) {
       if (fetchResult.classified.code === "CLIENT_DISCONNECTED") {
-        finishTiming({ status: 499, outcome: "client_disconnected", errorCode: fetchResult.classified.code, source: "client" });
-        return;
+        return finishClientDisconnect();
       }
       recordProxyError({
         status: fetchResult.upstreamStatus || fetchResult.classified.status || 502,
@@ -1734,6 +1735,7 @@ export async function proxyRequest({
         source: "upstream"
       });
       const status = fetchResult.upstreamStatus || fetchResult.classified.status || 502;
+      if (fetchResult.hasUpstreamHttpResponse) trace.httpError(fetchResult.detail, nativeErrorPassthrough);
       if (nativeErrorPassthrough && fetchResult.hasUpstreamHttpResponse) {
         log.error({
           source: "upstream",
@@ -1742,7 +1744,7 @@ export async function proxyRequest({
           modelId,
           routeKey,
           backendRouteKey,
-          attempt: fetchResult.attempt,
+          ...trace.snapshot(),
           status,
           event: "proxy.native_error_passthrough",
           errorCode: fetchResult.classified.code,
@@ -1777,7 +1779,7 @@ export async function proxyRequest({
         modelId,
         routeKey,
         backendRouteKey,
-        attempt: fetchResult.attempt,
+        ...trace.snapshot(),
         status,
         errorCode: fetchResult.classified.code,
         latencyMs: Date.now() - startAt,
@@ -1843,8 +1845,7 @@ export async function proxyRequest({
     } catch (error) {
       const classified = classifyFetchError(error);
       if (classified.code === "CLIENT_DISCONNECTED") {
-        finishTiming({ status: 499, outcome: "client_disconnected", errorCode: classified.code, source: "client" });
-        return;
+        return finishClientDisconnect();
       }
       recordProxyError({
         status: classified.status || 504,
@@ -1861,7 +1862,7 @@ export async function proxyRequest({
         modelId,
         routeKey,
         backendRouteKey,
-        attempt: fetchResult.attempt,
+        ...trace.snapshot(),
         errorCode: classified.code,
         latencyMs: Date.now() - startAt,
         ...extractFailureDetails(classified.detail)
@@ -1876,6 +1877,7 @@ export async function proxyRequest({
       return;
     }
 
+    trace.upstream(payload);
     const providerPayloadError = getProviderPayloadError(payload);
     if (providerPayloadError) {
       recordProxyError({
@@ -1885,8 +1887,10 @@ export async function proxyRequest({
         source: "provider"
       });
       if (nativeErrorPassthrough) {
+        trace.downstream(payload);
         log.error({
           source: "provider",
+          ...trace.snapshot(),
           requestId,
           ...requestNetworkContext,
           modelId,
@@ -1956,6 +1960,7 @@ export async function proxyRequest({
         routeKey,
         backendRouteKey,
         status: 502,
+        ...trace.snapshot(),
         event: "proxy.protocol_shim_response_rejected",
         errorCode: "UNSUPPORTED_PROTOCOL_SHIM_RESPONSE",
         param: shimResponseIssue.path,
@@ -2055,6 +2060,7 @@ export async function proxyRequest({
       ? shim.response(payload, modelId, { includeEncryptedContent })
       : restorePublicResponseModel(payload, modelId);
     const status = shim ? 200 : upstreamResponse.status;
+    trace.downstream(downstreamPayload);
     reply.code(status).send(downstreamPayload);
     deferPostResponse(() => {
       const reportedModel = payload?.model || (shim ? downstreamPayload.model : "");
@@ -2062,7 +2068,7 @@ export async function proxyRequest({
       if (payload?.usage) {
         recordProxyUsage(payload.usage, reportedModel || (isResponsesCompact ? deployment : ""));
       }
-      emitRequestCompleted({ responsePayload: downstreamPayload, status, attempt: fetchResult.attempt });
+      emitRequestCompleted({ responsePayload: downstreamPayload, status });
     });
     finishTiming({ status, outcome: "success", source: "proxy" });
   } finally {

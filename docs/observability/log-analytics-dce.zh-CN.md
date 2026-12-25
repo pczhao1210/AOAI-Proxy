@@ -71,7 +71,7 @@ az role assignment create \
 
 初始化是幂等的：已有表只补充缺失列；列类型冲突会停止，不会删除或重建表。只有带 AOAI Proxy 管理 tag 且目标 Workspace/DCE 一致的 DCR 才会更新。
 
-从旧版本升级后请再次点击 **初始化并测试**。当前 schema v2 会增量添加 `UsageSource`、`UsageEstimated` 和 `UsageEstimationReason`，并同步受管理 DCR；不需要重建表。
+**从旧版本升级后，请再次点击「初始化并测试」并保存配置。** Schema v3 保留 v2 的用量和关联列，补齐缺失的追踪列，并同步受管理 DCR 的输入流。无需重建表，不回填历史记录。自行管理 DCR 的部署需同时更新表和输入流，列名及类型见 [LOG_ANALYTICS_COLUMNS](../../src/logs.js)。
 
 Logs Ingestion API 接受 probe 后，记录在查询中可见通常仍有短暂延迟。
 
@@ -114,30 +114,36 @@ Log Analytics 上传通过内存队列异步执行，请求和响应发送不会
 
 ## 关联 ID
 
-代理支持以下请求头：
+在 **请求日志 → 请求** 中粘贴完整 ID，按 Enter 搜索。匹配区分大小写，不搜索正文。命中任意一次上游尝试即可查看该请求保留的全部事件。打开详情可以逐项复制 ID、点击 ID 反查，或复制全部关联信息。例如第一次返回 429、第二次返回 200 时，搜索第一次的 `apim-request-id` 也会看到第二次的响应和请求最终成功的结果。
 
-```text
-x-request-id
-x-conversation-id
-x-session-id
-x-correlation-id
-```
+| Log Analytics 列 | 来源 |
+| --- | --- |
+| `TraceId` | 代理为每次 HTTP 请求生成的 UUID，重试不变。客户端复用 ID 时，用它区分具体调用。 |
+| `RequestId`、`ConversationId`、`SessionId` | 分别取客户端 `x-request-id`、`x-conversation-id`、`x-session-id`。请求 ID 缺省使用 Fastify ID；会话字段互相回退，再依次回退到 `x-correlation-id` 和请求 ID。 |
+| `ClientMsRequestId` | 客户端传入的 `x-ms-client-request-id`，不等同于上游返回值。 |
+| `ApimRequestId`、`MsRequestId`、`MsClientRequestId`、`MsCorrelationRequestId` | 上游响应头 `apim-request-id`、`x-ms-request-id`、`x-ms-client-request-id`、`x-ms-correlation-request-id`。 |
+| `UpstreamRequestId`、`ProviderRequestId`、`AzureRequestId` | 上游的 `x-request-id`（缺省取 `request-id`）、原始 `request-id`、错误中的请求 ID。 |
+| `UpstreamResponseId`、`ResponseId` | 上游响应 ID 和实际发给客户端的响应 ID，协议转换后可能不同。文本 SSE 只读取响应或消息级 ID，不用工具或输出项 ID。 |
 
-`RequestId` 优先使用 `x-request-id`，否则使用 Fastify 请求 ID。`ConversationId` 和 `SessionId` 会互相回退，再回退到 `x-correlation-id`，最终回退到 `RequestId`。三个字段都会作为 Log Analytics 顶级列写入。
+`Attempt` 从 1 开始。`proxy.upstream_retry` 记录即将重试的尝试；`UpstreamStatus` 是实际收到的上游 HTTP 状态，`AttemptLatencyMs` 是单次尝试耗时，不含后续退避。`Status` 是该事件的状态。`MsRegion`（`x-ms-region`）、`ChannelId`、`CanonicalModelId`、`SourceModelId` 是辅助信息，不作为关联 ID。
 
-## KQL 示例
+追踪适用于文本 JSON、SSE 和 HTTP 媒体请求，无需开启全文或请求头日志，不改变协议转发。只采集上述白名单头，不批量保存 `x-ms-*`。新增 ID 最长 256 个字符；格式异常、疑似凭据或未观察到的值留空。错误 JSON 和媒体 JSON 的 ID 提取受大小限制，不为追踪缓存二进制或原始流。
 
-查询一次请求的完整事件链：
+### 本地反查与 Foundry 原生日志
+
+- `GET /admin/api/logs?view=requests&lookupId=apim-example&since=2026-01-01T00:00:00Z` 按请求时间过滤，返回 `items[].traceId`、`attempts[]` 和 `events[]`；可叠加模型、Key、结果等条件。未分组的查询只匹配事件自身的 ID。默认查本实例的内存日志，重启、条数或字节上限可能使记录不完整。
+- 在请求详情中选定一次上游尝试，点击 **复制 Foundry KQL**，将查询粘贴到接收 [Foundry 资源诊断日志](https://learn.microsoft.com/azure/foundry/how-to/diagnostic-logging) 的 Log Analytics 工作区 → **日志**。代理只复制查询，不打开 Portal、不读取工作区，也不依赖代理的 DCE 配置。
+- 每次尝试只用自身响应头 `apim-request-id` 匹配 `CorrelationId`，未收到该头时不显示按钮，不用其他 ID 代替。查询沿用所选时间范围；本地选「全部保留日志」时默认查最近 7 天。结果取决于 Foundry 已启用的诊断类别（例如 `RequestResponse`、`AzureOpenAIRequestUsage`）、入库延迟和保留期。
 
 ```kusto
-AOAIProxyLogs_CL
-| where RequestId == "<request-id>"
+AzureDiagnostics
+| where TimeGenerated > ago(7d)
+| where ResourceProvider == "MICROSOFT.COGNITIVESERVICES"
+| where CorrelationId == "<apim-request-id>"
 | order by TimeGenerated asc
-| project TimeGenerated, Event, Level, ModelId, ActualModelName,
-          UsageSource, UsageEstimated, UsageEstimationReason,
-          PromptTokens, CompletionTokens, TotalTokens, EstimatedCostAmount,
-          RequestPreview, ResponsePreview
 ```
+
+## 代理 DCE 导出日志的手动 KQL 示例
 
 按会话汇总用量和成本：
 
@@ -145,8 +151,9 @@ AOAIProxyLogs_CL
 AOAIProxyLogs_CL
 | where Event == "proxy.usage_recorded"
 | where ConversationId == "<conversation-id>" or SessionId == "<session-id>"
-| summarize Requests=dcount(RequestId),
-            EstimatedRequests=dcountif(RequestId, UsageEstimated),
+| extend CallId = iff(isempty(TraceId), RequestId, TraceId)
+| summarize Requests=dcount(CallId),
+            EstimatedRequests=dcountif(CallId, UsageEstimated),
             PromptTokens=sum(PromptTokens),
             CompletionTokens=sum(CompletionTokens),
             EstimatedCost=sum(EstimatedCostAmount)

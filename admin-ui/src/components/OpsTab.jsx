@@ -1,5 +1,6 @@
 import { AccordionSection, Field, Section, StatCard, SettingLabel } from "./ui.jsx";
 import LogTable from "./LogTable.jsx";
+import { TraceLookup } from "../features/logs/TraceLookup.jsx";
 
 export default function OpsTab({
   onEditModel,
@@ -72,6 +73,7 @@ export default function OpsTab({
   const requestView = !operations && logFilters.view !== "events" && logFilters.view !== "access";
   const logView = requestView ? "requests" : logFilters.view;
   const logsMatchView = logs.view === logView && (logs.keyId || "") === (logFilters.keyId || "")
+    && (!requestView || (logs.lookupId || "") === (logFilters.lookupId || "") && (logs.lookback || "") === (logFilters.lookback || ""))
     && (!operations || logs.recordSource === logFilters.recordSource);
   const logItems = logsMatchView ? logs.items : [];
   const logTotal = logsMatchView ? logs.total : 0;
@@ -299,6 +301,7 @@ export default function OpsTab({
           <button type="button" onClick={() => loadLogsAction()} disabled={logsLoading}>{logsLoading ? t("ops.loadingLogs", "Loading...") : t("ops.refreshLogs", "Refresh Logs")}</button>
         </div>
         <div className="log-controls-react">
+          {requestView && <TraceLookup filters={logFilters} setFilters={setLogFilters} t={t} />}
           <div className="toolbar">
             <div className="log-view-tabs" role="tablist" aria-label={t("logs.viewLabel", "Log view")}>
               <button type="button" role="tab" aria-selected={requestView} className={requestView ? "selected" : "ghost"}
@@ -400,6 +403,7 @@ export default function OpsTab({
           key={logView}
           view={operations ? "events" : logView}
           items={logItems}
+          lookback={logFilters.lookback}
           emptyMessage={emptyLogsMessage}
           t={t}
           formatDateTime={formatDateTime}

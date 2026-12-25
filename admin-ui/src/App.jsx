@@ -4,6 +4,7 @@ import AppShell from "./app/AppShell.jsx";
 import { resolvePage, settingsSections } from "./app/routes.js";
 import { ConfigDraftProvider, useConfigDraft, useConfigActions } from "./lib/config-draft.jsx";
 import { useUrlFilters } from "./lib/url-filters.js";
+import { lookupWindows } from "./features/logs/trace-query.js";
 import { SettingsFieldsProvider } from "./lib/settings-fields.jsx";
 import {
   fetchCaddyStatus,
@@ -329,6 +330,9 @@ function AdminConsole() {
         modelId: filters.modelId,
         keyId: filters.keyId,
         requestId: filters.requestId,
+        lookupId: filters.view === "requests" ? filters.lookupId : "",
+        since: filters.view === "requests" && Object.hasOwn(lookupWindows, filters.lookback)
+          ? new Date(Date.now() - lookupWindows[filters.lookback] * 60000).toISOString() : "",
         keyword: filters.view === "operations" ? "" : filters.keyword,
         connectionId: filters.connectionId,
         ...(filters.view === "operations" ? {
@@ -340,6 +344,8 @@ function AdminConsole() {
       startTransition(() => {
         setLogs({
           keyId: filters.keyId || "",
+          lookupId: filters.lookupId,
+          lookback: filters.lookback,
           recordSource: json.recordSource,
           persistence: json.persistence,
           capturedAt: json.capturedAt,
@@ -601,7 +607,7 @@ function AdminConsole() {
       void loadLogsAction(logFilters);
     }, 180);
     return () => clearTimeout(timer);
-  }, [page?.id, logFilters.keyId, logFilters.view, logFilters.outcome, logLevelKey, logFilters.event, logFilters.modelId, logFilters.requestId, logFilters.keyword, logFilters.limit, logFilters.hideAuthRejected, logFilters.recordSource, logFilters.connectionId, logFilters.operationId, logFilters.configRevision]);
+  }, [page?.id, logFilters.keyId, logFilters.view, logFilters.outcome, logLevelKey, logFilters.event, logFilters.modelId, logFilters.requestId, logFilters.lookupId, logFilters.lookback, logFilters.keyword, logFilters.limit, logFilters.hideAuthRejected, logFilters.recordSource, logFilters.connectionId, logFilters.operationId, logFilters.configRevision]);
 
   useEffect(() => {
     if (page?.id !== "logs" || !logFilters.autoRefresh) return undefined;
@@ -609,7 +615,7 @@ function AdminConsole() {
       void loadLogsAction(logFilters);
     }, 5000);
     return () => clearInterval(interval);
-  }, [page?.id, logFilters.keyId, logFilters.autoRefresh, logFilters.view, logFilters.outcome, logLevelKey, logFilters.event, logFilters.modelId, logFilters.requestId, logFilters.keyword, logFilters.limit, logFilters.hideAuthRejected, logFilters.recordSource, logFilters.connectionId, logFilters.operationId, logFilters.configRevision]);
+  }, [page?.id, logFilters.keyId, logFilters.autoRefresh, logFilters.view, logFilters.outcome, logLevelKey, logFilters.event, logFilters.modelId, logFilters.requestId, logFilters.lookupId, logFilters.lookback, logFilters.keyword, logFilters.limit, logFilters.hideAuthRejected, logFilters.recordSource, logFilters.connectionId, logFilters.operationId, logFilters.configRevision]);
 
   useEffect(() => {
     if (!["harness", "routing"].includes(activeTab) || !config) return undefined;
@@ -810,7 +816,7 @@ function AdminConsole() {
   function handleApplyRequestIdFilter(requestId) {
     if (!requestId) return;
     const nextFilters = logFilters.view === "operations"
-      ? { ...logFilters, view: "requests", outcome: "all", event: "", modelId: "", connectionId: "", keyword: "", requestId }
+      ? { ...logFilters, view: "requests", outcome: "all", event: "", modelId: "", connectionId: "", keyword: "", lookupId: "", lookback: "", requestId }
       : { ...logFilters, requestId };
     setLogFilters(nextFilters);
     setMessage(t("logs.filterApplied", "Filtered logs by request ID {requestId}.", { requestId }));

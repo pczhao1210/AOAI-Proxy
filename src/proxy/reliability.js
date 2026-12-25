@@ -398,12 +398,14 @@ export async function fetchWithRetry({
   bodyText,
   policy,
   onCredentialRejected,
+  startAttempt,
   logMeta,
   log,
   signal
 }) {
   const maxAttempts = Math.max(1, policy.maxRetries + 1);
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const trace = startAttempt?.(attempt);
     try {
       const upstreamResponse = await fetchOnceWithConnectTimeout({
         targetUrl,
@@ -415,6 +417,7 @@ export async function fetchWithRetry({
         timeoutLabel: "first byte",
         signal
       });
+      trace?.headers(upstreamResponse);
       if (upstreamResponse.ok) {
         return { ok: true, upstreamResponse, attempt };
       }
@@ -449,6 +452,7 @@ export async function fetchWithRetry({
       }
       const retryable = !credentialRejected && shouldRetryUpstream(policy, attempt, { status: upstreamResponse.status });
       if (retryable) {
+        trace?.httpError(detail);
         const backoffMs = computeBackoffMs(policy, attempt);
         log.warn({ ...logMeta, attempt, backoffMs, status: upstreamResponse.status, errorCode: classified.code }, "upstream retry on HTTP status");
         try {

@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { DefaultAzureCredential } from "@azure/identity";
 import { LogsIngestionClient, isAggregateLogsUploadError } from "@azure/monitor-ingestion";
 import { isChannelOperation, operationFields } from "./channel-operation-fields.js";
+import { ATTEMPT_IDS, LOOKUP_IDS, REQUEST_IDS, traceValue } from "./request-tracing.js";
 
 const DEFAULT_MAX_LOG_ENTRIES = 500;
 const HARD_MAX_IN_MEMORY_LOG_ENTRIES = 5000;
@@ -21,7 +22,10 @@ const DEFAULT_LOG_ANALYTICS_RETRY_BASE_DELAY_MS = 1000;
 const DEFAULT_LOG_ANALYTICS_RETRY_MAX_DELAY_MS = 30000;
 const DEFAULT_MAX_PAYLOAD_LOG_BYTES = 102400;
 const DEFAULT_PARTIAL_PREVIEW_CHARS = 512;
-export const LOG_ANALYTICS_SCHEMA_VERSION = 2;
+const TRACE_FIELDS = ["traceId", "clientMsRequestId", ...ATTEMPT_IDS.filter(key => key !== "azureRequestId"), "msRegion"];
+const ANALYTICS_TRACE_FIELDS = [...TRACE_FIELDS, "channelId", "canonicalModelId", "sourceModelId"];
+const columnName = field => field[0].toUpperCase() + field.slice(1);
+export const LOG_ANALYTICS_SCHEMA_VERSION = 3;
 export const LOG_ANALYTICS_COLUMNS = Object.freeze([
   { name: "TimeGenerated", type: "datetime" },
   { name: "Timestamp", type: "datetime" },
@@ -80,7 +84,10 @@ export const LOG_ANALYTICS_COLUMNS = Object.freeze([
   { name: "TableName", type: "string" },
   { name: "ContentMode", type: "string" },
   { name: "FieldsJson", type: "string" },
-  { name: "EntryJson", type: "string" }
+  { name: "EntryJson", type: "string" },
+  ...ANALYTICS_TRACE_FIELDS.map(key => ({ name: columnName(key), type: "string" })),
+  { name: "UpstreamStatus", type: "int" },
+  { name: "AttemptLatencyMs", type: "real" }
 ]);
 let maxLogEntries = (() => {
   const raw = Number(process.env.ADMIN_LOG_BUFFER_SIZE);
@@ -421,6 +428,9 @@ export function buildLogAnalyticsRecord(entry, settings = resolveLogAnalyticsSet
     ConversationId: entry.conversationId,
     SessionId: entry.sessionId,
     AzureRequestId: entry.azureRequestId,
+    ...Object.fromEntries(ANALYTICS_TRACE_FIELDS.map(key => [columnName(key), entry[key] || ""])),
+    UpstreamStatus: entry.upstreamStatus ?? null,
+    AttemptLatencyMs: entry.attemptLatencyMs ?? null,
     ConsumerKeyId: entry.consumerKeyId,
     ModelId: entry.modelId,
     ActualModelName: entry.actualModelName,
@@ -1134,6 +1144,8 @@ function buildEntry(payload) {
     targetProtocol,
     stream,
     attempt,
+    upstreamStatus,
+    attemptLatencyMs,
     source,
     status,
     errorCode,
@@ -1173,6 +1185,13 @@ function buildEntry(payload) {
     ...rest
   } = payload || {};
   const settings = resolveLogSettings();
+  const trace = {};
+  for (const key of TRACE_FIELDS) {
+    if (!Object.hasOwn(rest, key)) continue;
+    const value = key === "msRegion" ? rest[key] : traceValue(rest[key]);
+    if (typeof value === "string" && value) trace[key] = safeDiagnostic(value);
+    delete rest[key];
+  }
 
   return {
     id: nextLogId++,
@@ -1183,7 +1202,10 @@ function buildEntry(payload) {
     requestId: typeof requestId === "string" ? requestId : "",
     conversationId: typeof conversationId === "string" ? conversationId : "",
     sessionId: typeof sessionId === "string" ? sessionId : "",
-    azureRequestId: typeof azureRequestId === "string" ? azureRequestId : "",
+    azureRequestId: traceValue(azureRequestId),
+    ...trace,
+    ...(Number.isInteger(upstreamStatus) && { upstreamStatus }),
+    ...(Number.isFinite(attemptLatencyMs) && { attemptLatencyMs }),
     consumerKeyId: settings.redactApiKeyInfo ? "[REDACTED]" : typeof consumerKeyId === "string" ? consumerKeyId : "",
     modelId: typeof modelId === "string" ? modelId : "",
     ...Object.fromEntries(["canonicalModelId", "channelId", "sourceModelId", "configRevision", "historyId"]
@@ -1304,7 +1326,22 @@ function normalizeListParam(value) {
 function getLogRequestGroupKey(entry) {
   if (!entry.requestId || isChannelOperation(entry.event) || entry.fields?.url === "<copilot-management>" || entry.event === "governance.text_cost_incomplete") return "";
   const instanceId = typeof entry.fields?.requestInstanceId === "string" ? entry.fields.requestInstanceId : "";
-  return instanceId || (entry.event.startsWith("http.") || entry.event.startsWith("proxy.") ? entry.requestId : "");
+  return entry.traceId || instanceId || (entry.event.startsWith("http.") || entry.event.startsWith("proxy.") ? entry.requestId : "");
+}
+
+function summarizeAttempts(events) {
+  const attempts = new Map();
+  for (const entry of events) {
+    if (!(entry.attempt > 0)) continue;
+    const row = attempts.get(entry.attempt) || { attempt: entry.attempt };
+    if (row.retry) continue;
+    for (const key of [...ATTEMPT_IDS, "msRegion", "upstreamStatus", "attemptLatencyMs", "errorCode", "status"]) {
+      if (entry[key] != null && entry[key] !== "") row[key] = entry[key];
+    }
+    if (isRequestRetryEvent(entry)) row.retry = true;
+    attempts.set(entry.attempt, row);
+  }
+  return [...attempts.values()].sort((left, right) => left.attempt - right.attempt);
 }
 
 function isRequestRetryEvent(entry) {
@@ -1325,6 +1362,8 @@ export function queryLogs(filters = {}) {
   const excludedEvents = new Set(normalizeListParam(filters.excludeEvent).map((item) => item.toLowerCase()));
   const modelId = typeof filters.modelId === "string" ? filters.modelId.trim().toLowerCase() : "";
   const requestId = typeof filters.requestId === "string" ? filters.requestId.trim().toLowerCase() : "";
+  const lookupId = typeof filters.lookupId === "string" ? filters.lookupId.trim() : "";
+  const matchesId = entry => LOOKUP_IDS.some(key => entry[key] === lookupId);
   const keyword = typeof filters.keyword === "string" ? filters.keyword.trim().toLowerCase() : "";
   const matchesConnection = entry => !filters.connectionId || [entry.fields?.connectionId, entry.fields?.channelId, entry.fields?.previousChannelId].includes(filters.connectionId);
   const since = typeof filters.since === "string" && !Number.isNaN(Date.parse(filters.since))
@@ -1348,6 +1387,7 @@ export function queryLogs(filters = {}) {
     for (const [groupKey, entries] of groups) {
       const events = entries.filter((entry) => !excludedEvents.has(entry.event.toLowerCase()));
       if (!events.length) continue;
+      if (lookupId && !events.some(matchesId)) continue;
       events.sort((left, right) => left.ts.localeCompare(right.ts) || left.id - right.id);
       const latestEvents = [...events].reverse();
 
@@ -1392,9 +1432,13 @@ export function queryLogs(filters = {}) {
           : hasWarning
             ? warningEvent.message || "Request completed with warnings"
             : terminalEvent?.message || httpCompletion?.message || "Request completed";
+      const attempts = summarizeAttempts(events);
+      const lastAttempt = attempts.at(-1);
       const request = {
         id: groupKey,
-        requestId: primary.requestId,
+        ...Object.fromEntries(REQUEST_IDS.filter(key => primary[key]).map(key => [key, primary[key]])),
+        ...Object.fromEntries([...ATTEMPT_IDS, "msRegion"].filter(key => lastAttempt?.[key]).map(key => [key, lastAttempt[key]])),
+        attempts,
         consumerKeyId: latestEvents.map(consumerKey).find(Boolean) || "",
         ts: httpCompletion?.ts || primary.ts,
         level,
@@ -1445,6 +1489,7 @@ export function queryLogs(filters = {}) {
   }
 
   const filtered = logBuffer.filter((entry) => {
+    if (lookupId && !matchesId(entry)) return false;
     if (!matchesKey(entry)) return false;
     if (!matchesConnection(entry)) return false;
     if (filters.operationId && entry.fields?.operationId !== filters.operationId) return false;
