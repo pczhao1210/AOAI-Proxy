@@ -1,7 +1,10 @@
-import { randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { getUpstreamAuthHeaders } from "./auth.js";
 import { getCodexModelMetadata } from "./codex-models.js";
+import { safeDiagnostic } from "./logs.js";
 import { getDescriptorRouteTargets, resolveModelDescriptor } from "./model-catalog.js";
+import { getAzureSpeechOperation, mapAzureTranscriptionResult, prepareAzureSpeechRequest } from "./proxy/azure-speech.js";
 import {
   prepareImageGenerationRequest,
   isBlackForestLabsProviderPath
@@ -13,7 +16,7 @@ import {
   isPublicRouteEnabled,
   resolveRoutePlan
 } from "./proxy/routing.js";
-import { classifyFetchError, resolveUpstreamPolicy } from "./proxy/reliability.js";
+import { buildErrorBody, classifyFetchError, fetchOnceWithConnectTimeout, readTextWithTimeout, resolveUpstreamPolicy } from "./proxy/reliability.js";
 
 function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
@@ -540,6 +543,17 @@ export function getConfiguredModelBindingIssues(config, snapshot) {
   return issues;
 }
 
+function probeBlocker(config, target) {
+  if (target.backendRouteKey === "audio/transcriptions") {
+    if (target.routeKey !== "audio/transcriptions" || target.descriptor?.proxyAdapters?.responses !== "azure-speech-transcribe"
+      || getAzureSpeechOperation(target.targetUrl) !== "transcriptions") return "MODEL_VALIDATION_PROBE_UNSUPPORTED";
+    if (config.media?.http?.enabled !== true) return "MEDIA_HTTP_DISABLED";
+  } else if (!["chat/completions", "responses", "messages", "images/generations"].includes(target.backendRouteKey)) {
+    return "MODEL_VALIDATION_PROBE_UNSUPPORTED";
+  }
+  return isPublicRouteEnabled(config, target.routeKey) ? null : "MODEL_VALIDATION_ROUTE_DISABLED";
+}
+
 function buildStaticResultItem(config, model) {
   const descriptor = resolveModelDescriptor(model?.id);
   const definition = descriptor?.definition;
@@ -553,6 +567,7 @@ function buildStaticResultItem(config, model) {
     upstreamProvider: normalizeString(upstream?.provider) || "azure-openai",
     definitionProvider: normalizeString(definition?.provider),
     interfaces: normalizeStringArray(definition?.interfaces),
+    probeSupported: false,
     state: "ok",
     messages: [],
     routeKey: "",
@@ -586,7 +601,8 @@ function buildStaticResultItem(config, model) {
     const target = buildValidationTarget(model, upstream, inferValidationRouteKey(model, definition, descriptor), descriptor);
     base.routeKey = target.routeKey;
     base.backendRouteKey = target.backendRouteKey;
-    base.targetUrl = target.targetUrl;
+    base.targetUrl = diagnosticText(target.targetUrl);
+    base.deployment = target.deployment;
     base.pricingRef = normalizeString(model?.pricingRef);
     if (
       normalizeProvider(definition?.provider) === "black-forest-labs"
@@ -595,38 +611,53 @@ function buildStaticResultItem(config, model) {
       base.state = "failed";
       base.messages.push("This Black Forest Labs image model requires a /providers/blackforestlabs/v1/... route");
     }
+    if (base.state === "ok") {
+      const blocker = probeBlocker(config, target);
+      base.probeSupported = !blocker;
+      if (blocker) base.probeBlocker = blocker;
+    }
   } catch (error) {
     base.state = "failed";
-    base.messages.push(error?.message || "route resolution failed");
+    base.messages.push(diagnosticText(error?.message || "route resolution failed"));
   }
 
   return base;
 }
 
-async function fetchValidationResponse({ targetUrl, headers, bodyText, requestTimeoutMs, redirect }) {
-  const controller = new AbortController();
-  const requestTimer = setTimeout(() => {
-    controller.abort("request-timeout");
-  }, requestTimeoutMs);
+async function transcriptionBody(config, model) {
+  const audio = await readFile(new URL("./assets/transcription-health-check.wav", import.meta.url));
+  // Only send the reviewed, two-second sample, never a substituted file.
+  if (hash("sha256", audio, "hex") !== "01b6395c0103beeb2d1d20574c351908eab860795135b7884e4ce7c6b7ef7d7a") {
+    throw new Error("Invalid transcription sample");
+  }
+  return prepareAzureSpeechRequest({
+    operation: "transcriptions", native: false, model, config,
+    body: { language: "en-US" },
+    upload: { parts: [{ name: "file", filename: "transcription-health-check.wav", file: new Blob([audio], { type: "audio/wav" }) }] }
+  }).body;
+}
 
+function diagnosticText(value, auth = {}) {
+  if (!value) return "";
+  if (/api[-_]?key|subscription[-_]?key|password|[?&]sig=|data:.*base64/i.test(value)
+    || Object.values(auth).some(secret => typeof secret === "string" && secret && value.includes(secret.replace(/^Bearer /i, "")))) {
+    return "[REDACTED]";
+  }
+  return safeDiagnostic(value).slice(0, 1024);
+}
+
+function transcriptionOutcome(text, auth) {
   try {
-    return await fetch(targetUrl, {
-      method: "POST",
-      headers,
-      body: bodyText,
-      redirect,
-      signal: controller.signal
-    });
+    const transcript = mapAzureTranscriptionResult(JSON.parse(text), "text").trim();
+    return {
+      state: transcript ? "ok" : "warning",
+      ...(!transcript && { errorCode: "EMPTY_TRANSCRIPT" }),
+      transcript: diagnosticText(transcript, auth),
+      audioDurationMs: 2000
+    };
   } catch (error) {
-    if (controller.signal.aborted && controller.signal.reason === "request-timeout") {
-      const timeoutError = error instanceof Error ? error : new Error(String(error || ""));
-      timeoutError.code = "UPSTREAM_REQUEST_TIMEOUT";
-      timeoutError.message = `request timeout after ${requestTimeoutMs}ms`;
-      throw timeoutError;
-    }
-    throw error;
-  } finally {
-    clearTimeout(requestTimer);
+    if (!(error instanceof SyntaxError) && error.code !== "INVALID_SPEECH_RESULT") throw error;
+    return { state: "failed", errorCode: "INVALID_SPEECH_RESULT", message: "Invalid transcription response" };
   }
 }
 
@@ -640,7 +671,7 @@ function applyProbeOutcome(item, outcome) {
   };
 }
 
-async function probeConfiguredModel(config, item) {
+async function probeConfiguredModel(config, item, { single = false, signal } = {}) {
   const model = (config.models || []).find((candidate) => candidate?.id === item.modelId);
   const upstream = findUpstream(config, item.upstream);
   if (!model || !upstream) {
@@ -659,8 +690,28 @@ async function probeConfiguredModel(config, item) {
     item.routeKey || inferValidationRouteKey(model, descriptor?.definition, descriptor),
     descriptor
   );
-  const payload = buildValidationPayload(target);
-  if (!payload) {
+  // Existing full-list callers never opt into billable audio probes.
+  const transcription = single && target.backendRouteKey === "audio/transcriptions";
+  if (single && item.probeBlocker) {
+    applyProbeOutcome(item, { state: "skipped", errorCode: item.probeBlocker, message: item.probeBlocker });
+    return;
+  }
+  let body;
+  if (transcription) {
+    try {
+      body = await transcriptionBody(config, model);
+    } catch (error) {
+      applyProbeOutcome(item, {
+        state: "failed", errorCode: "TRANSCRIPTION_SAMPLE_INVALID",
+        message: `Cannot prepare the built-in audio sample (${error.code || error.message})`
+      });
+      return;
+    }
+  } else {
+    const payload = buildValidationPayload(target);
+    if (payload) body = JSON.stringify(payload);
+  }
+  if (!body) {
     applyProbeOutcome(item, {
       state: "skipped",
       errorCode: "MODEL_VALIDATION_PROBE_UNSUPPORTED",
@@ -680,31 +731,35 @@ async function probeConfiguredModel(config, item) {
   });
 
   const usesAnthropicMessages = target.backendRouteKey === "messages";
-  const headers = {
-    "content-type": "application/json",
-    ...(usesAnthropicMessages ? { "anthropic-version": "2023-06-01" } : {}),
-    ...await getUpstreamAuthHeaders(
-      usesAnthropicMessages ? "https://ai.azure.com/.default" : config?.auth?.scope,
+  let auth;
+  try {
+    signal?.throwIfAborted();
+    auth = await getUpstreamAuthHeaders(
+      usesAnthropicMessages ? "https://ai.azure.com/.default" : (transcription && upstream.auth?.scope) || config?.auth?.scope,
       {
         auth: upstream.auth,
         upstream, targetUrl: target.targetUrl, model,
-        apiKeyHeader: usesAnthropicMessages ? "x-api-key" : "api-key"
+        apiKeyHeader: transcription ? "ocp-apim-subscription-key" : usesAnthropicMessages ? "x-api-key" : "api-key"
       }
-    ),
-    "x-request-id": `model-validate-${randomUUID()}`
-  };
-
-  try {
-    const response = await fetchValidationResponse({
+    );
+    signal?.throwIfAborted();
+    const response = await fetchOnceWithConnectTimeout({
       targetUrl: target.targetUrl,
-      headers,
-      bodyText: JSON.stringify(payload),
-      redirect: upstream.provider === "github-copilot" ? "error" : undefined,
-      requestTimeoutMs: policy.requestTimeoutMs
+      headers: {
+        ...(!transcription && { "content-type": "application/json" }),
+        ...(usesAnthropicMessages && { "anthropic-version": "2023-06-01" }),
+        ...auth,
+        "x-request-id": `model-validate-${randomUUID()}`
+      },
+      bodyText: body,
+      timeoutMs: policy.requestTimeoutMs,
+      timeoutCode: "UPSTREAM_REQUEST_TIMEOUT",
+      timeoutLabel: "request",
+      signal
     });
 
-    if (response.ok) {
-      await response.body?.cancel?.().catch(() => {});
+    if (response.ok && !transcription) {
+      await response.body?.cancel();
       applyProbeOutcome(item, {
         state: "ok",
         status: response.status,
@@ -713,32 +768,44 @@ async function probeConfiguredModel(config, item) {
       return;
     }
 
-    const detail = (await response.text().catch(() => "")).trim();
-    const message = detail || `validation probe returned HTTP ${response.status}`;
-    if (response.status === 401 || response.status === 403 || response.status === 404 || response.status >= 500) {
-      applyProbeOutcome(item, {
-        state: "failed",
-        status: response.status,
-        errorCode: response.status >= 500 ? "MODEL_VALIDATION_UPSTREAM_5XX" : "MODEL_VALIDATION_UPSTREAM_REJECTED",
-        message
-      });
+    const detail = response.body ? (await readTextWithTimeout(response, policy.requestTimeoutMs, 64 * 1024, signal)).trim() : "";
+    if (response.ok) {
+      applyProbeOutcome(item, { status: response.status, ...transcriptionOutcome(detail, auth) });
       return;
     }
+    const failed = [401, 403, 404].includes(response.status) || response.status >= 500;
+    const errorCode = response.status >= 500 ? "MODEL_VALIDATION_UPSTREAM_5XX"
+      : failed ? "MODEL_VALIDATION_UPSTREAM_REJECTED" : "MODEL_VALIDATION_UPSTREAM_WARNING";
+    const { error } = buildErrorBody({ detail, upstreamStatus: response.status, classified: { code: errorCode } });
+    const message = detail && !/^[{[<]/.test(detail) ? detail : error.message;
     applyProbeOutcome(item, {
-      state: "warning",
+      state: failed ? "failed" : "warning",
       status: response.status,
-      errorCode: "MODEL_VALIDATION_UPSTREAM_WARNING",
-      message
+      errorCode,
+      ...(single && error.code !== errorCode && { upstreamCode: diagnosticText(error.code, auth) }),
+      message: single ? diagnosticText(message, auth) : detail || `validation probe returned HTTP ${response.status}`
     });
   } catch (error) {
+    signal?.throwIfAborted();
+    if (!auth && !single) throw error;
     const classified = classifyFetchError(error);
     applyProbeOutcome(item, {
       state: "failed",
-      status: classified.status,
-      errorCode: classified.code,
-      message: classified.detail || error?.message || "validation probe failed"
+      ...(!single && { status: classified.status }),
+      ...(single && error.cause?.code === "ECONNREFUSED" && { upstreamCode: "ECONNREFUSED" }),
+      errorCode: auth ? classified.code : "MODEL_VALIDATION_AUTH_FAILED",
+      message: auth ? diagnosticText(classified.detail, auth) : "Unable to prepare upstream authentication"
     });
   }
+}
+
+export async function validateOneModel(config, model, signal) {
+  const started = performance.now();
+  const item = buildStaticResultItem(config, model);
+  if (item.state === "ok") await probeConfiguredModel(config, item, { single: true, signal });
+  item.durationMs = Math.round(performance.now() - started);
+  delete item.targetUrl;
+  return item;
 }
 
 export async function validateConfiguredModels(config, options = {}) {

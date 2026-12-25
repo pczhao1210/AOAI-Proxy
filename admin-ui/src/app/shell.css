@@ -105,6 +105,40 @@
 .row-actions { display: flex; align-items: center; gap: 12px; }
 .table-group th { background: var(--surface-raised); text-align: left; font-weight: 500; }
 .data-table .ghost { padding: 3px 8px; font-size: 12px; }
+.diagnostic-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.diagnostic-stats button.ghost { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 16px; color: var(--muted); background: var(--card); border: 1px solid var(--border); }
+.diagnostic-stats button:hover, .diagnostic-stats button[aria-pressed="true"] { background: color-mix(in srgb, var(--primary), var(--card) 92%); border-color: var(--primary); }
+.diagnostic-stats strong { color: var(--foreground); font-size: 22px; line-height: 1.2; }
+#ops-model-validation [data-outcome="ok"] { color: var(--success); }
+#ops-model-validation [data-outcome="failed"] { color: var(--danger); }
+#ops-model-validation [data-outcome="warning"], .diagnostic-filters strong { color: var(--warning); }
+#ops-model-validation [data-outcome="running"] { color: var(--info); }
+#ops-model-validation [data-outcome="pending"], #ops-model-validation [data-outcome="skipped"] { color: var(--muted); }
+.diagnostic-table .status-pill { border-color: color-mix(in srgb, currentColor, transparent 70%); background: color-mix(in srgb, currentColor, transparent 94%); gap: 5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .diagnostic-table [data-outcome="running"] svg { animation: diagnostic-spin 1s linear infinite; }
+}
+@keyframes diagnostic-spin { to { transform: rotate(360deg); } }
+.diagnostic-filters { margin-bottom: 0; }
+.diagnostic-filters select { max-width: 100%; }
+.diagnostic-progress { display: grid; gap: 8px; padding: 12px 16px; background: var(--surface-raised); border-radius: 8px; font-variant-numeric: tabular-nums; }
+.diagnostic-progress progress { width: 100%; height: 8px; accent-color: var(--primary); }
+.diagnostic-progress button { margin-left: auto; }
+.diagnostic-progress span, .diagnostic-detail dt { font-size: 12px; color: var(--muted); }
+.diagnostic-progress p, .diagnostic-detail p, .diagnostic-detail dd, .diagnostic-detail dl { margin: 0; }
+.diagnostic-summary { display: block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.diagnostic-table th:first-child, .diagnostic-table td:first-child { width: 40px; }
+.diagnostic-table .table-detail-row > td { width: auto; white-space: normal; }
+.diagnostic-detail { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.diagnostic-detail dl { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.diagnostic-json summary { cursor: pointer; color: var(--muted); }
+.diagnostic-json button { margin-top: 8px; }
+.diagnostic-json pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 820px) {
+  .diagnostic-stats { grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; }
+  .diagnostic-stats button.ghost { padding: 8px; }
+  .diagnostic-table th:nth-child(2), .diagnostic-table td:nth-child(2) { position: static; }
+}
 .routing-page { display: block; align-self: start; }
 .trace-lookup, .trace-details, .trace-group { display: grid; gap: 10px; min-width: 0; }
 .trace-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }

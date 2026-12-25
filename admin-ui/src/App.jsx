@@ -5,6 +5,7 @@ import { resolvePage, settingsSections } from "./app/routes.js";
 import { ConfigDraftProvider, useConfigDraft, useConfigActions } from "./lib/config-draft.jsx";
 import { useUrlFilters } from "./lib/url-filters.js";
 import { lookupWindows } from "./features/logs/trace-query.js";
+import { useModelDiagnostics } from "./features/diagnostics/use-model-diagnostics.js";
 import { SettingsFieldsProvider } from "./lib/settings-fields.jsx";
 import {
   fetchCaddyStatus,
@@ -25,7 +26,6 @@ import {
   syncRuntime,
   syncPricingLibrary,
   testDatabaseConnection,
-  validateConfiguredModels,
   verifyAad
 } from "./api.js";
 import { CompactTokenCount, StatCard, Modal, PageSections } from "./components/ui.jsx";
@@ -143,7 +143,6 @@ function AdminConsole() {
   const [statsUpdatedAt, setStatsUpdatedAt] = useState(null);
   const [pricingLibrary, setPricingLibrary] = useState([]);
   const [pricingLibraryStatus, setPricingLibraryStatus] = useState(null);
-  const [modelValidationResult, setModelValidationResult] = useState(null);
   const [harnessEligibility, setHarnessEligibility] = useState(null);
   const [harnessEligibilityLoading, setHarnessEligibilityLoading] = useState(false);
   const [harnessEligibilityError, setHarnessEligibilityError] = useState("");
@@ -174,7 +173,7 @@ function AdminConsole() {
   const [logFilters, setLogFilters] = useUrlFilters(DEFAULT_LOG_FILTERS, page?.id === "logs", { keyword: "q", modelId: "model", keyId: "key" });
   const [settingsFilters, setSettingsFilters] = useUrlFilters({ search: "", modifiedOnly: false }, page?.id === "settings", { search: "q", modifiedOnly: "modified" });
   const [aadStatus, setAadStatus] = useState(null);
-  const [diagnosticsBusy, setDiagnosticsBusy] = useState({ verify: false, restart: false, test: false, pricingSync: false, databaseTest: false, databaseDefaults: false, logAnalyticsInitialize: false, runtimeSync: false, modelValidation: false });
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState({ verify: false, restart: false, test: false, pricingSync: false, databaseTest: false, databaseDefaults: false, logAnalyticsInitialize: false, runtimeSync: false });
   const [testEndpoint, setTestEndpoint] = useState(TEST_ENDPOINTS[0]);
   const [testApiKey, setTestApiKey] = useState("");
   const [testPayloadText, setTestPayloadText] = useState(JSON.stringify(buildDefaultTestPayload(TEST_ENDPOINTS[0], null), null, 2));
@@ -214,6 +213,7 @@ function AdminConsole() {
     loadRequestRef, applyLoadedConfig, loadSecondaryData, loadAll, loadCaddyStatusAction,
     closeHistory: success => { setShowConfigHistory(false); if (success && page?.id === "config") navigate("/config/sync"); }
   });
+  const diagnostics = useModelDiagnostics(page?.id === "diagnostics" && !!config, lastLoadedText, lastApplication);
   const harnessEligibilityFresh = !harnessEligibilityLoading && !harnessEligibilityError
     && harnessEligibilityContextRef.current?.config === config
     && harnessEligibilityContextRef.current?.pricingLibrary === pricingLibrary
@@ -922,6 +922,7 @@ function AdminConsole() {
       const syncedPricingItems = Array.isArray(result.items) && result.items.length
         ? result.items
         : await loadBundledPricingLibrary();
+      diagnostics.invalidate();
       startTransition(() => {
         setPricingLibrary(syncedPricingItems);
         setPricingLibraryStatus(result.status || null);
@@ -932,29 +933,6 @@ function AdminConsole() {
       setError(syncError.message || t("messages.pricingSyncFailed", "Failed to sync pricing library from GitHub."));
     } finally {
       setDiagnosticsBusy((current) => ({ ...current, pricingSync: false }));
-    }
-  }
-
-  async function handleValidateConfiguredModels() {
-    setDiagnosticsBusy((current) => ({ ...current, modelValidation: true }));
-    setError("");
-    try {
-      const result = await validateConfiguredModels({ probe: true });
-      startTransition(() => {
-        setModelValidationResult(result);
-      });
-      const summary = result?.summary || {};
-      if ((summary.failed || 0) > 0) {
-        setError(t("messages.modelValidationFailed", "Configured model validation found failures."));
-      } else if ((summary.warning || 0) > 0) {
-        setMessage(t("messages.modelValidationWarning", "Configured model validation completed with warnings."));
-      } else {
-        setMessage(t("messages.modelValidationSuccess", "Configured model validation succeeded."));
-      }
-    } catch (validationError) {
-      setError(validationError.message || t("messages.modelValidationRequestFailed", "Configured model validation failed to run."));
-    } finally {
-      setDiagnosticsBusy((current) => ({ ...current, modelValidation: false }));
     }
   }
 
@@ -1230,7 +1208,7 @@ function AdminConsole() {
       {page?.id === "overview" ? !overviewAwaitingGlobal && stats?.analytics?.rollups?.hourly?.length
         ? <UsageChart rollups={stats.analytics.rollups.hourly} t={t} />
         : <p className="chart-empty">{t("ui.chartEmpty")} <Link to="/settings/persistence">{t("shell.settings.persistence")}</Link></p> : null}
-      {page?.id === "overview" ? <OverviewLists models={overviewAwaitingGlobal ? {} : modelStats} keys={overviewAwaitingGlobal ? {} : perKeyStats} validation={modelValidationResult} t={t} /> : null}
+      {page?.id === "overview" ? <OverviewLists models={overviewAwaitingGlobal ? {} : modelStats} keys={overviewAwaitingGlobal ? {} : perKeyStats} validation={diagnostics} t={t} /> : null}
       {page?.id === "health" ? <section className="panel">
         <StatCard label={t("summary.caddy")} value={caddyStatus?.state || t("ui.unknown")} note={formatDateTime(caddyStatus?.lastReloadAt)} />
         <Link to="/settings/gateway">{t("shell.settings.gateway")}</Link>
@@ -1373,12 +1351,11 @@ function AdminConsole() {
           pricingSyncSource={pricingSyncSource}
           setPricingSyncSource={setPricingSyncSource}
           pricingLibraryCount={pricingLibrary.length}
-          modelValidationResult={modelValidationResult}
+          diagnostics={diagnostics}
           caddyStatus={caddyStatus}
           aadStatus={aadStatus}
           diagnosticsBusy={diagnosticsBusy}
           handleSyncPricingLibrary={handleSyncPricingLibrary}
-          handleValidateConfiguredModels={handleValidateConfiguredModels}
           loadCaddyStatusAction={loadCaddyStatusAction}
           handleVerifyAad={handleVerifyAad}
           handleRestartService={handleRestartService}

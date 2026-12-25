@@ -23,8 +23,9 @@ import { queryChannelOperations, recordChannelConfigChanges } from "./channel-op
 import { writeCaddyfile, reloadCaddy, scheduleCaddyStartupProbe, getCaddyStatus, setCaddyStatus } from "./caddy.js";
 import { configureUpstreamHttp } from "./http.js";
 import { appendStructuredLog, createPinoCaptureStream, flushLogAnalyticsSink, queryLogs, recordSuppressedAuthRejection, setLogConfig } from "./logs.js";
-import { getConfiguredModelBindingIssues, getHarnessClientEligibility, getHarnessCatalogState, validateConfiguredModels } from "./model-validation.js";
-import { compileModelCatalogPreview, createModelCatalogSyncTransaction, getModelCapabilityView, resolveModelDescriptor, withModelCatalogUpdateLock } from "./model-catalog.js";
+import { getConfiguredModelBindingIssues, getHarnessClientEligibility, getHarnessCatalogState, validateConfiguredModels, validateOneModel } from "./model-validation.js";
+import { getInferenceRevision } from "./inference-binding.js";
+import { compileModelCatalogPreview, createModelCatalogSyncTransaction, getModelCapabilityView, getModelCatalogRuntimeInfo, resolveModelDescriptor, withModelCatalogUpdateLock } from "./model-catalog.js";
 import { getCodexModelMetadata } from "./codex-models.js";
 import { resolveApiConsumer, filterModelsForConsumer, getGovernanceSnapshot } from "./governance.js";
 import { getPricingLibraryStatus, listPricingDefinitions, syncPricingDefinitionsFromGitHub } from "./pricing-library.js";
@@ -1077,13 +1078,19 @@ app.get("/admin/api/pricing-library", async () => {
   };
 });
 
+function diagnosticRevision(config) {
+  return `${getInferenceRevision(config)}:${getModelCatalogRuntimeInfo().sourceDigest}`;
+}
+
 app.post("/admin/api/models/validate", async (req, reply) => {
   const config = getConfig();
   const body = req.body && typeof req.body === "object" ? req.body : {};
   try {
+    const revision = diagnosticRevision(config);
     const result = await validateConfiguredModels(config, {
       probe: body.probe !== false
     });
+    if (body.probe === false) result.diagnostics = { version: 1, singleModel: true, revision };
     reply.send(result);
   } catch (error) {
     logAdminApiError("admin.model_validation_failed", error, {
@@ -1091,6 +1098,34 @@ app.post("/admin/api/models/validate", async (req, reply) => {
       status: 502
     });
     reply.code(502).send({ ok: false, error: error.message || "Model validation failed" });
+  }
+});
+
+app.post("/admin/api/models/validate/one", async (req, reply) => {
+  const { modelId, revision } = req.body || {};
+  if (typeof modelId !== "string" || !modelId.trim() || Object.keys(req.body).some(key => !["modelId", "revision"].includes(key))) {
+    return reply.code(400).send({ error: "A single modelId is required", code: "INVALID_DIAGNOSTIC_MODEL" });
+  }
+  const config = getConfig();
+  const active = diagnosticRevision(config);
+  const stale = () => reply.code(409).send({ error: "The active configuration changed. Refresh the model list.", code: "DIAGNOSTICS_STALE" });
+  if (revision !== undefined && revision !== active) return stale();
+  const model = config.models.find(candidate => candidate.id === modelId);
+  if (!model) return reply.code(404).send({ error: "Unknown model", code: "MODEL_NOT_FOUND" });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  reply.raw.once("close", abort);
+  try {
+    const item = await validateOneModel(config, model, controller.signal);
+    if (controller.signal.aborted) return;
+    if (active !== diagnosticRevision(getConfig())) return stale();
+    return reply.send({ ok: true, mode: "static+probe", item });
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    logAdminApiError("admin.model_validation_failed", error, { route: "/admin/api/models/validate/one", status: 502 });
+    return reply.code(502).send({ error: "Model diagnostic failed", code: "MODEL_DIAGNOSTIC_FAILED" });
+  } finally {
+    reply.raw.off("close", abort);
   }
 });
 

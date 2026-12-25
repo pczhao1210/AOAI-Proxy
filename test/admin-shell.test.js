@@ -5,8 +5,119 @@ import { readFile } from "node:fs/promises";
 import { fireEvent, loadAdminModule, renderElement, setupWorkspaceFormTests } from "./lib/admin-workspace-form.js";
 import { getAdminBasePath, fetchRuntime } from "../admin-ui/src/api.js";
 import { createTestContext } from "./lib/harness.js";
+import en from "../admin-ui/src/i18n/en.json" with { type: "json" };
 
 setupWorkspaceFormTests();
+
+async function diagnosticsPage(context, options = {}) {
+  const { useModelDiagnostics } = await loadAdminModule("/admin-ui/src/features/diagnostics/use-model-diagnostics.js");
+  const { default: Panel } = await loadAdminModule("/admin-ui/src/features/diagnostics/ModelDiagnostics.jsx");
+  const requests = [];
+  const items = ["chat-1", "chat-2", "image-a", "image-b", "speech", "other", "disabled"].map((modelId, index) => ({
+    modelId, upstream: ["east", "east", "west", "south", "north", "central", "east"][index],
+    modelStatus: modelId === "disabled" ? "disabled" : "active", state: "ok",
+    backendRouteKey: modelId.startsWith("image") ? "images/generations" : modelId === "speech" ? "audio/transcriptions" : "responses"
+  }));
+  context.mock.method(globalThis, "fetch", async (url, init) => {
+    const data = JSON.parse(init.body);
+    assert.equal(init.headers["x-aoai-admin-csrf"], "1");
+    if (url === "/admin/api/models/validate") {
+      assert.deepEqual(data, { probe: false });
+      return Response.json({ ok: true, mode: "static", items,
+        diagnostics: options.legacy ? undefined : { version: 1, singleModel: true, revision: "active" } });
+    }
+    const pending = Promise.withResolvers();
+    requests.push({ ...data, signal: init.signal, ...pending });
+    assert.equal(url, "/admin/api/models/validate/one");
+    return pending.promise;
+  });
+  const t = (key, fallback, values) => (en[key] || fallback || key).replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  function Page({ visible }) {
+    const session = useModelDiagnostics(visible, "active", null);
+    return visible ? createElement(Panel, { session, t }) : null;
+  }
+  const render = visible => createElement(Page, { visible });
+  const ui = renderElement(render(true));
+  await ui.findByLabelText("Select chat-1");
+  return { ui, requests, navigate: visible => ui.rerender(render(visible)) };
+}
+
+test("diagnostics keep filtered selections, test only those models, and preserve prior results on retry", async context => {
+  const { act, within } = await import("@testing-library/react/pure.js");
+  const { ui, requests } = await diagnosticsPage(context);
+  const start = () => ui.getByRole("button", { name: /Start diagnostics/ });
+  const selectAll = ui.getByLabelText("Select all rows");
+  const row = id => within(ui.getByLabelText(`Select ${id}`).closest("tr"));
+  assert.ok(start().disabled);
+  assert.equal(requests.length, 0);
+  assert.equal(ui.queryByLabelText("Select disabled"), null);
+  assert.equal(ui.getAllByText("Pending", { selector: "span" }).length, 6);
+  fireEvent.click(ui.getByLabelText("Select speech"));
+  assert.equal(selectAll.indeterminate, true);
+  fireEvent.change(ui.getByRole("searchbox"), { target: { value: "chat-1" } });
+  fireEvent.click(selectAll);
+  assert.ok(ui.getByText("1 selected outside this filter"));
+  fireEvent.change(ui.getByRole("searchbox"), { target: { value: "" } });
+  fireEvent.click(start());
+  assert.deepEqual(requests.map(req => req.modelId), ["chat-1", "speech"]);
+  assert.ok(requests.every(req => req.revision === "active"));
+  const complete = (request, state, probe) => act(async () => request.resolve(Response.json({
+    ok: true, item: { modelId: request.modelId, state, probe }
+  })));
+  await complete(requests[0], "failed", { status: 404, upstreamCode: "DeploymentNotFound" });
+  assert.equal(ui.getByRole("progressbar").value, 1);
+  assert.ok(row("speech").getByText("Testing"));
+  await complete(requests[1], "ok", { status: 200, transcript: "Hello.", audioDurationMs: 2000 });
+  fireEvent.click(row("speech").getByText("Details"));
+  assert.ok(ui.getByText("Recognized speech: Hello."));
+  fireEvent.click(ui.getByText("Select failed only"));
+  assert.ok(ui.getByLabelText("Select chat-1").checked);
+  assert.equal(ui.getByLabelText("Select speech").checked, false);
+  fireEvent.click(row("chat-1").getByText("Retest"));
+  assert.equal(requests[2].modelId, "chat-1");
+  assert.equal(ui.getByRole("progressbar").max, 1);
+  await complete(requests[2], "ok", { status: 200 });
+  assert.ok(row("speech").getByText("Passed"));
+  assert.ok(ui.getByText("Select failed only").disabled);
+});
+
+test("diagnostics bound concurrent probes by upstream and image, survive navigation and discard late results after stopping", async context => {
+  const { act } = await import("@testing-library/react/pure.js");
+  const { ui, requests, navigate } = await diagnosticsPage(context);
+  fireEvent.click(ui.getByLabelText("Select all rows"));
+  fireEvent.click(ui.getByRole("button", { name: /Start diagnostics/ }));
+  assert.deepEqual(requests.map(req => req.modelId), ["chat-1", "image-a", "speech"]);
+  navigate(false);
+  await act(async () => requests[0].resolve(Response.json({ ok: true, item: { modelId: "chat-1", state: "ok" } })));
+  assert.equal(requests[3].modelId, "chat-2");
+  navigate(true);
+  assert.equal(ui.getByRole("progressbar").value, 1);
+  fireEvent.click(ui.getByText("Stop diagnostics"));
+  assert.ok(requests.slice(1).every(req => req.signal.aborted));
+  await act(async () => {
+    for (const request of requests.slice(1)) request.resolve(Response.json({ ok: true, item: { modelId: request.modelId, state: "failed" } }));
+  });
+  assert.equal(requests.length, 4);
+  assert.equal(ui.getByRole("progressbar").value, 1);
+  assert.equal(ui.getAllByText("Pending", { selector: "span" }).length, 5);
+  assert.ok(ui.getByText("Select failed only").disabled);
+});
+
+test("legacy and stale backends cannot authorize a diagnostic batch", async context => {
+  const { act } = await import("@testing-library/react/pure.js");
+  const options = { legacy: true };
+  const { ui, requests } = await diagnosticsPage(context, options);
+  assert.ok(ui.getByLabelText("Select all rows").disabled);
+  assert.equal(requests.length, 0);
+  options.legacy = false;
+  await act(async () => fireEvent.click(ui.getByText("Refresh list")));
+  fireEvent.click(ui.getByLabelText("Select all rows"));
+  fireEvent.click(ui.getByRole("button", { name: /Start diagnostics/ }));
+  await act(async () => requests[0].resolve(Response.json({ code: "DIAGNOSTICS_STALE" }, { status: 409 })));
+  assert.match(ui.getByRole("alert").textContent, /configuration or catalog changed/);
+  assert.ok(requests[1].signal.aborted);
+  assert.ok(ui.getByRole("button", { name: /Start diagnostics/ }).disabled);
+});
 
 test("language files have matching keys and interpolation variables", async () => {
   const [en, zh] = await Promise.all(["en", "zh-CN"].map(async code => {

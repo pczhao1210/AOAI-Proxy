@@ -157,11 +157,19 @@ export async function fetchPricingLibrary() {
   return readJson(await fetch(adminApiUrl("/pricing-library")));
 }
 
-export async function validateConfiguredModels(payload = {}) {
+export async function fetchDiagnosticModels(signal) {
   return readJson(await adminFetch("/models/validate", {
-    method: "POST",
+    method: "POST", signal,
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
+    body: JSON.stringify({ probe: false })
+  }));
+}
+
+export async function diagnoseModel(modelId, revision, signal) {
+  return readJson(await adminFetch("/models/validate/one", {
+    method: "POST", signal,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ modelId, revision })
   }));
 }
 

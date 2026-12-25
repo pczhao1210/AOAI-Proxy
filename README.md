@@ -217,6 +217,34 @@ Deep links such as `/admin/keys?edit=team-a&tab=access` and
 base path to both the router and API client; `/admin/...` compatibility links
 redirect to the configured path. Unknown API paths still return API errors.
 
+- **Diagnostics** loads enabled, published models from the **applied** configuration,
+  not the editor draft or the entire Catalog. Loading or refreshing the list runs
+  static checks only. No model is selected by default. Select rows (the header
+  checkbox affects filtered rows only), start a batch, or test one row directly.
+  Hidden selections still run. A live probe tests **one representative route** per
+  model and can incur charges, including image generation. It is not a test of
+  end-user key permissions, consumer quotas, or every model interface.
+  The browser runs at most three probes together, one per upstream and one image
+  generation at a time, with no automatic retries. **Stop** cancels queued work and
+  attempts to abort running probes; requests already sent can still be billed.
+  The cards show the latest results, while progress and the JSON report cover the
+  current batch. Retesting keeps other rows' results. Navigation within the console
+  preserves the session; a browser reload does not restart or persist it.
+- **MAI Transcribe 2 / 2.5 diagnostics** require `media.http.enabled`, the
+  transcription route and an Azure Speech Fast Transcription binding. A selected
+  probe sends the [bundled synthetic female voice](src/assets/transcription-health-check.wav)
+  (“Hello, this is a test.”, CMU Flite SLT, 2 seconds, 16 kHz mono PCM16) with the
+  configured target model. No user recording, runtime synthesizer or external
+  audio URL is used. A recognized nonempty transcript passes; empty speech warns;
+  malformed responses fail. A disabled gate or unsupported adapter skips the
+  online probe. Expand the row for details and the recognized text.
+- The authenticated admin client posts `{"probe":false}` to `models/validate`
+  under the admin API base, then `{"modelId":"…","revision":"…"}` to
+  `models/validate/one` using the returned `diagnostics.revision`. A stale list
+  returns `409 DIAGNOSTICS_STALE`; refresh before continuing. Older servers lacking
+  `diagnostics.singleModel` are list-only in the new UI. **Do not omit `probe:false`
+  when listing**: the legacy endpoint still defaults to live full-list checks,
+  without the new audio probe.
 - Tables support sorting, column visibility, selection, and draft-only bulk
   enable/disable. Exposed models are listed by public ID. Narrow screens
   keep horizontal scrolling inside tables; complex editing is intended for a

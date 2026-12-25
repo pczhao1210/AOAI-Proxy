@@ -165,7 +165,7 @@ const sensitiveField = key => SENSITIVE_FIELD_KEYS.has(key)
   || /(?:accesstoken|refreshtoken|copilottoken|githubtoken|oauthtoken|devicecode|usercode|credentialciphertext|authorizationheader)$/.test(key);
 // Provider errors can contain serialized JSON, headers or query strings instead of structured fields.
 const embeddedCredential = /\b(?:gh[pousr]_[a-z0-9]{12,}|github_pat_[a-z0-9_]{12,}|bearer\s+[a-z0-9_.~+/=-]{4,})|(?:\btoken|access[_-]?token|refresh[_-]?token|copilot[_-]?token|device[_-]?code|user[_-]?code|ciphertext|authorization|oauth[_-]?token)["']?\s*[:=]\s*["']?[a-z0-9_%+.~/-]+/i;
-const safeDiagnostic = value => typeof value === "string" && embeddedCredential.test(value) ? "[REDACTED]" : value;
+export const safeDiagnostic = value => typeof value === "string" && embeddedCredential.test(value) ? "[REDACTED]" : value;
 const USAGE_KEYS = new Set([
   "usage",
   "prompttokens",

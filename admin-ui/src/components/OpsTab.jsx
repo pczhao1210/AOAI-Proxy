@@ -1,6 +1,7 @@
 import { AccordionSection, Field, Section, StatCard, SettingLabel } from "./ui.jsx";
 import LogTable from "./LogTable.jsx";
 import { TraceLookup } from "../features/logs/TraceLookup.jsx";
+import ModelDiagnostics from "../features/diagnostics/ModelDiagnostics.jsx";
 
 export default function OpsTab({
   onEditModel,
@@ -12,12 +13,11 @@ export default function OpsTab({
   pricingSyncSource,
   setPricingSyncSource,
   pricingLibraryCount,
-  modelValidationResult,
+  diagnostics,
   caddyStatus,
   aadStatus,
   diagnosticsBusy,
   handleSyncPricingLibrary,
-  handleValidateConfiguredModels,
   loadCaddyStatusAction,
   handleVerifyAad,
   handleRestartService,
@@ -93,11 +93,11 @@ export default function OpsTab({
   const latestResponseNote = testResponseText
     ? String(testResponseText).split("\n")[0].slice(0, 96)
     : t("ops.noRequestYet", "No request sent yet.");
-  const validationSummary = modelValidationResult?.summary || {};
-  const validationValue = modelValidationResult
+  const validationSummary = diagnostics?.summary || {};
+  const validationValue = diagnostics?.batch
     ? `${validationSummary.ok || 0} / ${validationSummary.total || 0}`
     : t("status.idle", "idle");
-  const validationNote = modelValidationResult
+  const validationNote = diagnostics?.batch
     ? `${t("ops.validationFailed", "Failed")}: ${validationSummary.failed || 0} · ${t("ops.validationWarning", "Warnings")}: ${validationSummary.warning || 0}`
     : t("ops.validationIdle", "No validation run yet.");
   const caddyEnabled = config?.server?.caddy?.enabled === true;
@@ -145,35 +145,12 @@ export default function OpsTab({
 
       <AccordionSection
         id="ops-model-validation"
-        title={t("ops.validationTitle", "Configured Model Validation")}
-        desc={t("ops.validationDesc", "Run static and live checks for every configured model so route mismatches, auth issues, 404s, and connect timeouts are visible before client traffic hits them.")}
+        title={t("ops.validationTitle", "Model diagnostics")}
+        desc={t("ops.validationDesc", "Select published models to check their active routes.")}
         defaultOpen
         group="ops-sections"
       >
-        <div className="toolbar" style={{ marginBottom: "1rem" }}>
-          <button type="button" onClick={handleValidateConfiguredModels} disabled={diagnosticsBusy.modelValidation === true}>
-            {diagnosticsBusy.modelValidation === true ? t("ops.validationRunning", "Validating...") : t("ops.validationRun", "Validate Configured Models")}
-          </button>
-          <p className="field-hint">{t("ui.probeCost", "Live validation sends upstream requests and may incur charges.")}</p>
-        </div>
-        {modelValidationResult?.items?.length ? <div className="table-scroll"><table>
-          <thead><tr><th>{t("field.model", "Model")}</th><th>{t("field.upstream", "Upstream")}</th><th>{t("field.status", "Status")}</th></tr></thead>
-          <tbody>{modelValidationResult.items.map(item => <tr key={item.modelId}>
-            <td><button type="button" className="table-link" onClick={() => onEditModel?.(item.modelId)}>{item.modelId}</button></td>
-            <td><button type="button" className="table-link" onClick={() => onEditChannel?.(item.upstream)}>{item.upstream}</button></td>
-            <td>{item.state}</td>
-          </tr>)}</tbody>
-        </table></div> : null}
-        <div className="status-grid">
-          <StatCard label={t("ops.validationTotal", "Total")} value={validationSummary.total ?? 0} note={t("ops.validationCheckedAt", "Last Check") + ": " + formatDateTime(modelValidationResult?.checkedAt)} />
-          <StatCard label={t("ops.validationOk", "Healthy")} value={validationSummary.ok ?? 0} note={t("ops.validationStaticProbe", "Static + probe checks")} />
-          <StatCard label={t("ops.validationWarning", "Warnings")} value={validationSummary.warning ?? 0} note={t("ops.validationWarningDesc", "Reachable but not fully clean")} />
-          <StatCard label={t("ops.validationFailed", "Failed")} value={validationSummary.failed ?? 0} note={t("ops.validationFailedDesc", "Needs config or network fix")} />
-        </div>
-        <div className="code-block" style={{ marginTop: "1rem" }}>
-          <div className="code-block-head">{t("ops.validationResult", "Validation Result")}</div>
-          <pre>{modelValidationResult ? JSON.stringify(modelValidationResult, null, 2) : t("ops.validationIdle", "No validation run yet.")}</pre>
-        </div>
+        {diagnostics && <ModelDiagnostics session={diagnostics} onEditModel={onEditModel} onEditChannel={onEditChannel} t={t} />}
       </AccordionSection>
 
       <AccordionSection

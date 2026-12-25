@@ -22,6 +22,7 @@ node --test test/request-policy.test.js
 node --test test/request-body-policy.test.js test/anthropic-body-policy.test.js
 node --test test/admin-runtime-loader.test.js
 node --test test/admin-shell.test.js test/admin-runtime-stats.test.js
+node --test test/model-diagnostics.test.js test/admin-shell.test.js test/azure-speech.test.js
 node --test test/config-feature-flags.test.js test/config-environment.test.js test/config-v2-upgrade.test.js
 node --test test/admin-media-form.test.js
 node --test test/admin-routing-form.test.js
@@ -142,6 +143,12 @@ and minimum/environment-managed persistence. Form checks require one image gate,
 one export toggle, mode-based database controls and non-editable forced redaction.
 The full App contract also permits cleanup-only reviewed saves with no unrelated
 configuration edit and clears the pending-cleanup marker only after persistence.
+
+Model diagnostics tests use a disposable proxy and mock upstream to check static
+listing, single-model isolation, cancellation, the media gate, exact bundled WAV
+bytes and Speech results. Admin form tests exercise filtered selection, queue
+limits, retry, navigation, cancellation and older/stale backends. These tests
+never send the sample to a live service.
 
 MAI/media tests freeze provider-specific URLs, authentication, multipart file/field fidelity, SSML,
 binary/text/SSE errors and terminal events. Realtime/WebRTC tests use local mock upstreams and
