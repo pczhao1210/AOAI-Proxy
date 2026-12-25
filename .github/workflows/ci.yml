@@ -37,7 +37,7 @@ jobs:
           node-version: 24
           check-latest: true
           cache: npm
-      - run: npm ci --engine-strict
+      - run: npm ci --engine-strict --strict-peer-deps --ignore-scripts
       - run: npm run cards:check
       - run: npm run test:unit
         env:

@@ -9,7 +9,7 @@ FROM caddy:${CADDY_MAJOR}-alpine AS caddy
 FROM node:${NODE_MAJOR}-alpine${ALPINE_VERSION} AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --engine-strict
+RUN npm ci --omit=dev --engine-strict --strict-peer-deps --ignore-scripts
 
 FROM alpine:${ALPINE_VERSION} AS runtime
 WORKDIR /app
@@ -23,7 +23,8 @@ LABEL org.opencontainers.image.title="AOAI Proxy" \
 	org.opencontainers.image.created=${AOAI_PROXY_BUILD_TIME}
 
 # Node runs as a standalone binary; omit npm, Yarn, and build headers from runtime.
-RUN addgroup -g 1000 node \
+RUN apk upgrade --no-cache \
+	&& addgroup -g 1000 node \
 	&& adduser -u 1000 -G node -s /bin/sh -D node \
 	&& apk add --no-cache libstdc++
 COPY --from=deps /usr/local/bin/node /usr/local/bin/node

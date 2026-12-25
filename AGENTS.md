@@ -90,11 +90,11 @@
 
 ## Validation
 
-Run from the repository root with Node.js `>=24.22.1` (`package.json` `engines`; CI runs `npm ci --engine-strict`, and the [Dockerfile](Dockerfile) uses Node 24). Backend code/tests use ES modules; commands come from [package.json](package.json).
+Run from the repository root with the Node.js baseline in [.nvmrc](.nvmrc) (`package.json` `engines`; CI and the [Dockerfile](Dockerfile) use patched Node 24). Backend code/tests use ES modules; commands come from [package.json](package.json).
 
 | Command | Purpose |
 | --- | --- |
-| `npm ci` | Install runtime and development dependencies. |
+| `npm ci --engine-strict --strict-peer-deps --ignore-scripts` | Install runtime and development dependencies as in CI. |
 | `npm run build` | Build only the admin UI (alias for `build:admin`) into `public/admin-app/`, not backend validation. |
 | `npm start` | Start the Fastify backend with the active configuration. |
 | `npm run dev` | Start the backend with Node's file watcher. |

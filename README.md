@@ -160,9 +160,11 @@ Guidance:
 
 ## Local Run
 
-Use Node.js 24.22.1 or a newer patched 24.x release. With nvm, run `nvm install`
-and `nvm use` to select the baseline in [.nvmrc](.nvmrc). The proxy uses Node's
-built-in `fetch()`, so updating the npm `undici` package alone does not patch it.
+Use [Node.js 24.24.0](https://nodejs.org/en/blog/release/v24.24.0) or a newer
+patched 24.x release, as in CI and Docker. With nvm, run `nvm install` and
+`nvm use` to select [.nvmrc](.nvmrc). The engine range also permits Node
+26.15.0 or newer, but excludes Node 25. The proxy uses Node's built-in
+`fetch()`, so updating the npm `undici` package alone does not patch it.
 
 1. Copy the sample config:
    - `cp config/sample_config.json config/config.json`
@@ -175,27 +177,27 @@ built-in `fetch()`, so updating the npm `undici` package alone does not patch it
     - Omitting the upstream mode preserves compatibility by inheriting the global `auth` configuration
    - Replace the default API key and admin credentials
 3. Install dependencies and start:
-   - `npm ci --engine-strict`
+   - `npm ci --engine-strict --strict-peer-deps --ignore-scripts`
   - Set `AOAI_PROXY_ADMIN_PASSWORD` and `AOAI_PROXY_API_KEY` to strong, unique secrets when `server.host` is not loopback
    - `npm run start`
 
 Non-loopback listeners fail closed when admin authentication is disabled or known placeholder credentials are active. `ALLOW_INSECURE_PUBLIC_ADMIN=true` is an explicit compatibility escape hatch and is not recommended for normal deployments.
 
-Dependency maintenance note (2026-11-04): `@azure/identity` 4.14.1 declares
-`@azure/msal-node` `^7.1.0`, and the `overrides` entry pins MSAL Node 7.1.2, which
-is patched for [GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5).
-Change that pin only with authentication validation. `@fastify/static` still
-declares `glob` `^13`, so `overrides` raises `glob` to `^14.0.3` (with minimatch 11)
-for [GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) and
-[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249); the
-admin asset route keeps the default `wildcard: true` and does not invoke glob.
-Remove that override once `@fastify/static` accepts a patched glob. Keep
-`@fastify/multipart` at 10.1.7 or newer: earlier versions are affected by the
-upload DoS advisories GHSA-62qx-hpj5-j6hc, GHSA-vmph-573x-85f6 and
-GHSA-5849-5m6q-9632, which were published in the
-[fastify-multipart repository](https://github.com/fastify/fastify-multipart/security/advisories)
-but not yet in the global advisory database, so `npm audit` does not report them.
-The CI audit gate (`npm audit --audit-level=moderate`) is expected to pass.
+Dependency maintenance (2026-12-25):
+
+- Install only from the repository root. CI and Docker reject engine and peer
+  conflicts and skip dependency install scripts. Review any new requirement for
+  such scripts before enabling it. Keep `npm audit --audit-level=moderate` and
+  check [upstream multipart advisories](https://github.com/fastify/fastify-multipart/security/advisories)
+  separately; registry reports can lag provider releases.
+- `@fastify/static` 10.1.12 accepts `glob` 14 natively; do not reintroduce the
+  global override. Only `@azure/identity` pins `@azure/msal-node` to 7.2.5
+  within its supported `^7.1.0` range. Validate token acquisition and reuse before
+  changing that pin.
+- Keep `react`, `react-dom` and the Recharts peer `react-is` on matching 19.2.x
+  patches. Recheck the full [admin runtime suite](test/admin-runtime-stats.test.js)
+  before moving to 19.3. Run `npm run build` after browser dependency changes:
+  Docker copies [the built admin assets](public/admin-app/) without rebuilding them.
 
 JSON feature flags require literal booleans, not strings such as `"false"` or
 numbers such as `0`. Legacy export/image gates retain their effective AND
@@ -525,7 +527,9 @@ The helper injects the generated version and UTC build time into the image. Quer
 
 The default version uses the UTC build minute in `nextgen-YYYYMMDDHHmm` format. The same values are available as standard OCI image labels.
 
-The Dockerfile tracks the current stable major lines with `NODE_MAJOR=24` and `CADDY_MAJOR=2`, and pins `ALPINE_VERSION=3.24` so the Node dependency stage and minimal Alpine runtime use the same musl release. The runtime copies only the Node executable instead of retaining npm, Yarn, and build headers. The helper runs `docker buildx build --pull` so each build fetches the latest available patch/minor image in those version lines. A build without `--push` uses buildx `--load`; a combined build and push uses `--push` directly. Multi-platform output must be pushed because Docker cannot load a multi-platform manifest into the classic local image store.
+The Dockerfile tracks `NODE_MAJOR=24` and `CADDY_MAJOR=2`, and pins `ALPINE_VERSION=3.24` so the Node dependency stage and minimal Alpine runtime use the same musl release. The runtime copies only the Node executable instead of retaining npm, Yarn, and build headers. The helper runs `docker buildx build --pull` to refresh the base images. The runtime stage also applies Alpine package updates within the selected release. When reusing build metadata, add `--no-cache-filter runtime` to a direct buildx invocation to refresh those packages even if the base image has not changed.
+
+A build without `--push` uses buildx `--load`; a combined build and push uses `--push` directly. Multi-platform output must be pushed because Docker cannot load a multi-platform manifest into the classic local image store.
 
 The selected buildx builder must advertise every requested platform. Cross-building arm64 on an amd64 host normally requires QEMU/binfmt support. When calling buildx directly, pass the platform and build metadata:
 

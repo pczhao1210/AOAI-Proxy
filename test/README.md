@@ -127,11 +127,12 @@ rollups, stable event identities and preservation of settlements during recovery
 
 For canonical model/channel accounting, run `node --test test/channel-accounting.test.js test/channel-bindings.test.js test/admin-runtime-stats.test.js`. The PostgreSQL case uses the disposable loopback `RUNTIME_MEDIA_TEST_DATABASE_URL` described below; without it, only that case skips. It compares Key/time-filtered database and memory totals, duplicate event UIDs, retained rollups without events, and model-only reset. The local HTTP fixture holds an inference open across a binding change and checks its final log revision and usage against its original channel.
 These mocks complement, rather than replace, the disposable PostgreSQL gate below.
-The CI workflow runs patched Node 24 (at least 24.22.1) unit/routes/card/build/security
+The CI workflow runs patched Node 24 (at least 24.24.0) unit/routes/card/build/security
 checks and that database gate; it never runs real providers, modifies a deployment,
 or rebuilds committed UI assets.
-For local validation, use `nvm install && nvm use` and `npm ci --engine-strict`
-so tests use the checked-in runtime baseline and exact lockfile.
+For local validation, use `nvm install && nvm use` and
+`npm ci --engine-strict --strict-peer-deps --ignore-scripts` from the repository
+root so tests use the checked-in runtime baseline and exact lockfile.
 
 Feature-flag contracts reject non-boolean JSON before legacy upgrades, defaults
 or environment overrides can hide it. Failed legacy upgrades retain the source

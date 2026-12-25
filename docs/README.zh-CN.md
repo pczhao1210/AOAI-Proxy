@@ -149,9 +149,10 @@ ACI 原生 Azure Files 挂载目前仍依赖 Shared Key。托管身份用于应�
 
 ## 本地运行
 
-使用 Node.js 24.22.1 或更新的已修补 24.x 版本。使用 nvm 时，执行 `nvm install`
-和 `nvm use` 选择 [.nvmrc](../.nvmrc) 中的验证基线。代理使用 Node 内置的
-`fetch()`，仅升级 npm 的 `undici` 包不会修补这部分实现。
+建议与 CI 和 Docker 一致，使用 [Node.js 24.24.0](https://nodejs.org/en/blog/release/v24.24.0)
+或更新的已修补 24.x 版本。使用 nvm 时，执行 `nvm install` 和 `nvm use` 选择
+[.nvmrc](../.nvmrc) 中的验证基线。版本约束也允许 26.15.0 及以上版本，不包括 Node 25。
+代理使用 Node 内置的 `fetch()`，仅升级 npm 的 `undici` 包不会修补这部分实现。
 
 1. 复制示例配置：
    - `cp config/sample_config.json config/config.json`
@@ -164,25 +165,23 @@ ACI 原生 Azure Files 挂载目前仍依赖 Shared Key。托管身份用于应�
     - 未设置上游认证方式时继续继承全局 `auth` 配置，以兼容旧配置
    - 替换默认 API Key 和管理账号密码
 3. 安装依赖并启动：
-   - `npm ci --engine-strict`
+   - `npm ci --engine-strict --strict-peer-deps --ignore-scripts`
   - 当 `server.host` 不是回环地址时，将 `AOAI_PROXY_ADMIN_PASSWORD` 和 `AOAI_PROXY_API_KEY` 设置为强且唯一的秘密值
    - `npm run start`
 
 非回环监听会采用 fail-closed：管理认证关闭或仍存在已知占位凭据时拒绝启动。`ALLOW_INSECURE_PUBLIC_ADMIN=true` 仅用于显式兼容，不建议用于正常部署。
 
-依赖维护说明（2026-11-04）：`@azure/identity` 4.14.1 声明依赖 `@azure/msal-node` `^7.1.0`，
-`overrides` 将 MSAL Node 固定为已修复
-[GHSA-xcx6-jx8p-x3h5](https://github.com/advisories/GHSA-xcx6-jx8p-x3h5) 的 7.1.2；
-修改该固定版本前须完成鉴权验证。`@fastify/static` 仍声明 `glob` `^13`，因此 `overrides`
-将 `glob` 提升到 `^14.0.3`（连带 minimatch 11），以修复
-[GHSA-3g3m-2fjr-6pw4](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) 和
-[GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249)；管理端静态资源路由保持默认
-`wildcard: true`，不会调用 glob。待 `@fastify/static` 接受已修复的 glob 后移除该覆盖。`@fastify/multipart`
-须保持 10.1.7 或更高：更早版本受上传 DoS 公告 GHSA-62qx-hpj5-j6hc、GHSA-vmph-573x-85f6 和
-GHSA-5849-5m6q-9632 影响，这些公告仅发布在
-[fastify-multipart 仓库](https://github.com/fastify/fastify-multipart/security/advisories)，尚未进入全局公告库，
-因此 `npm audit` 不会报告。CI 审计门槛
-（`npm audit --audit-level=moderate`）应当通过。
+依赖维护说明（2026-12-25）：
+
+- 只在仓库根目录安装依赖。CI 和 Docker 严格检查 Node 版本与 peer 依赖冲突，禁用依赖安装脚本。
+  新增依赖若需要执行安装脚本，须先单独评估。保留 `npm audit --audit-level=moderate` 门槛，
+  同时检查 [multipart 上游公告](https://github.com/fastify/fastify-multipart/security/advisories)，
+  因为 npm 公告库可能滞后。
+- `@fastify/static` 10.1.12 已原生支持 `glob` 14，不再需要全局覆盖。仅在 `@azure/identity`
+  依赖链内将 `@azure/msal-node` 固定为其声明范围 `^7.1.0` 内的 7.2.5。修改前须验证令牌获取和复用。
+- 保持 `react`、`react-dom` 和 Recharts 的 peer 依赖 `react-is` 使用相同的 19.2.x 补丁版本。
+  升级到 19.3 前须重新运行[完整管理端运行时测试](../test/admin-runtime-stats.test.js)。
+  浏览器依赖变化后执行 `npm run build`，因为 Docker 直接复制[管理端构建产物](../public/admin-app/)，不会重新构建。
 
 所有可配置布尔开关的默认值、功能、管理页入口、生效方式，以及预留或未接线字段，统一收录在 [Feature Flag 与布尔开关目录](configuration/feature-flags.zh-CN.md)。
 
@@ -292,7 +291,9 @@ amd64 默认镜像为 `alexmcr.azurecr.io/aoai-proxy:nextgen-latest`。设置 `D
 
 默认版本号使用 UTC 构建分钟，格式为 `nextgen-YYYYMMDDHHmm`；相同信息也会写入标准 OCI 镜像标签。
 
-Dockerfile 使用动态大版本基线 `NODE_MAJOR=24` 与 `CADDY_MAJOR=2`，并通过 `ALPINE_VERSION=3.24` 让 Node 依赖构建阶段和最小化 Alpine 运行阶段使用相同的 musl 版本。运行镜像只复制 Node 可执行文件，不包含 npm、Yarn 和构建头文件。构建脚本会执行 `docker buildx build --pull`，因此每次构建都会拉取这些版本线内最新可用的 patch/minor 镜像。不带 `--push` 的构建使用 buildx `--load`；组合构建和推送会直接使用 `--push`。多平台产物必须直接推送，因为经典本地镜像存储不能载入多平台 manifest。
+Dockerfile 使用动态大版本基线 `NODE_MAJOR=24` 与 `CADDY_MAJOR=2`，并通过 `ALPINE_VERSION=3.24` 让 Node 依赖构建阶段和最小化 Alpine 运行阶段使用相同的 musl 版本。运行镜像只复制 Node 可执行文件，不包含 npm、Yarn 和构建头文件。构建脚本通过 `docker buildx build --pull` 刷新基础镜像，运行阶段还会安装当前 Alpine 版本线内的系统包更新。若复用构建元数据，直接调用 buildx 时可加 `--no-cache-filter runtime`，确保基础镜像未变化时也刷新系统包。
+
+不带 `--push` 的构建使用 buildx `--load`；组合构建和推送会直接使用 `--push`。多平台产物必须直接推送，因为经典本地镜像存储不能载入多平台 manifest。
 
 所选 buildx builder 必须声明所有目标平台。在 amd64 主机交叉构建 arm64 通常还需要 QEMU/binfmt。直接调用 buildx 时，还需传入平台、构建元数据和需要覆盖的大版本参数：
 
