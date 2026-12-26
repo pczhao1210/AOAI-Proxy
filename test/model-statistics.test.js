@@ -75,7 +75,7 @@ test("renamed tier IDs stay distinct even at identical bounds and rollup keys pr
   assert.notEqual(billingTierKey(legacy), billingTierKey(billingTierIdentity(model.id, "actual", second.pricing.actual)));
 });
 
-test("flat policy evidence is explicit and missing or failed tier selection stays unknown", async () => {
+test("flat policy evidence is explicit and missing tier evidence is estimated at the lowest tier", async () => {
   await resetRuntimeModelStats({});
   const flat = { id: "statistics-flat", pricing: { inputPer1mTokens: 1, outputPer1mTokens: 2 } };
   const flatCost = settle(flat, 2);
@@ -86,12 +86,24 @@ test("flat policy evidence is explicit and missing or failed tier selection stay
   const tiered = { id: "statistics-tier-missing", pricing: pricing() };
   const cost = recordGovernanceUsage({ models: [tiered], access: { budgets: { enabled: false } } },
     { keyId: "statistics-test", apiKey: {} }, tiered, { completion_tokens: 1 });
-  assert.equal(cost.pricing.actual.tieringState, "unknown");
+  assert.equal(cost.pricing.actual.tieringState, "assumed");
+  assert.equal(cost.costStatus, "partial");
   recordUsage(tiered.id, { completion_tokens: 1 }, { cost });
-  const tier = getStats().perModel[tiered.id].billingTiers[0];
-  assert.equal(tier.actualModelId, tiered.id);
-  assert.equal(tier.tier.kind, "unknown");
-  assert.equal(tier.textUnknownCostRequests, 1);
+  const exact = settle(tiered, 10);
+  const [assumed, base] = getStats().perModel[tiered.id].billingTiers
+    .sort((left, right) => left.tier.kind.localeCompare(right.tier.kind));
+  assert.equal(assumed.actualModelId, tiered.id);
+  assert.deepEqual(assumed.tier, { kind: "assumed", promptTokensAtLeast: 0, promptTokensBelow: 272001, id: "base" });
+  assert.equal(assumed.textUnknownCostRequests, 1);
+  assert.ok(Math.abs(assumed.estimatedCostAmount - 2 / 1e6) < 1e-15);
+  assert.equal(base.tier.kind, "tier");
+  assert.equal(base.estimatedCostAmount, exact.amount);
+  const identity = billingTierIdentity(tiered.id, "actual", cost.pricing.actual);
+  assert.deepEqual(billingTierFromKey(billingTierKey(identity)), identity);
+  const unpriced = recordGovernanceUsage({ models: [{ id: "statistics-unpriced" }], access: { budgets: { enabled: false } } },
+    { keyId: "statistics-test", apiKey: {} }, { id: "statistics-unpriced" }, { prompt_tokens: 1, completion_tokens: 1 });
+  assert.equal(unpriced.pricing.actual.tieringState, "unknown");
+  assert.equal(billingTierIdentity("statistics-unpriced", "", unpriced.pricing.actual).tier.kind, "unknown");
 });
 
 test("Model Router tier rows retain actual-model identity and both cost components", async () => {

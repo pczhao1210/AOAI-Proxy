@@ -99,6 +99,10 @@ function formatTokenBoundary(value) {
 export function formatBillingTier(tier, t = (_key, fallback) => fallback) {
   const unknown = t("runtime.tierUnknown", "Tier not recorded");
   if (tier?.kind === "flat") return t("runtime.tierFlat", "Not tiered");
+  if (tier?.kind === "assumed") {
+    const label = formatBillingTier({ ...tier, kind: "tier" }, t);
+    return label === unknown ? unknown : t("runtime.tierAssumed", "{tier} (estimated)").replace("{tier}", label);
+  }
   if (tier?.kind !== "tier") return unknown;
   if (typeof tier.id === "string" && tier.id.trim()) return tier.id.trim();
   const lower = tier.promptTokensAtLeast;
@@ -134,6 +138,7 @@ export function getModelBillingRows(modelId, stats = {}) {
     const rightBounds = right.tier?.intervals?.[0] || right.tier;
     return String(left.actualModelId).localeCompare(String(right.actualModelId))
       || Number(left.tier?.kind === "unknown") - Number(right.tier?.kind === "unknown")
+      || Number(left.tier?.kind === "assumed") - Number(right.tier?.kind === "assumed")
       || (leftBounds?.promptTokensAtLeast ?? 0) - (rightBounds?.promptTokensAtLeast ?? 0)
       || (leftBounds?.promptTokensBelow ?? Infinity) - (rightBounds?.promptTokensBelow ?? Infinity)
       || String(left.tier?.id || "").localeCompare(String(right.tier?.id || ""));

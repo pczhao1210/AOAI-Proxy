@@ -187,12 +187,13 @@ test("admin import preserves the full tier policy without aliasing the card", ()
   assert.equal(policy.tiers[0].inputPer1mTokens, 2);
 });
 
-test("estimated context usage does not choose a precise tier; explicit zero prices are metered", () => {
+test("estimated context usage is a partial lowest-tier estimate; explicit zero prices are metered", () => {
   const config = { models: [{ ...model, pricing: policy }] };
   const estimated = settle(config, { input_tokens: 200000, output_tokens: 1 }, "", { usageEstimated: true }).cost;
-  assert.equal(estimated.configured, false);
-  assert.equal(estimated.costStatus, "unknown");
+  assert.equal(estimated.costStatus, "partial");
   assert.equal(estimated.estimatedCostAmount, null);
+  assert.equal(estimated.pricing.actual.tieringState, "assumed");
+  assert.equal(estimated.pricing.actual.tier.id, policy.tiers[0].id);
   const free = settle({ models: [{ ...model, pricing: { inputPer1kTokens: 0, outputPer1kTokens: 0 } }] }, { input_tokens: 10, output_tokens: 1 }).cost;
   assert.equal(free.amount, 0);
   assert.equal(free.costStatus, "priced");
@@ -226,9 +227,10 @@ test("governance records known tier costs and unknown text request count in budg
   const config = { models: [{ ...model, pricing: policy }], apiKeys: [], access: { budgets: { enabled: false } } };
   const { cost, consumer } = settle(config, { input_tokens: 200000, output_tokens: 1 });
   config.apiKeys.push({ id: consumer.keyId });
-  recordGovernanceUsage(config, consumer, config.models[0], { output_tokens: 1 });
+  const assumed = recordGovernanceUsage(config, consumer, config.models[0], { output_tokens: 1 });
+  assert.equal(assumed.costStatus, "partial");
   const snapshot = await getGovernanceSnapshot(config);
   const entry = snapshot.keys.find((item) => item.keyId === consumer.keyId);
-  assert.equal(entry.runtime.budgetWindow.spentAmount, cost.amount);
+  assert.ok(Math.abs(entry.runtime.budgetWindow.spentAmount - (cost.amount + assumed.amount)) < 1e-12);
   assert.equal(entry.runtime.budgetWindow.textUnknownCostRequests, 1);
 });

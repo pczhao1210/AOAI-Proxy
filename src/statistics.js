@@ -39,7 +39,7 @@ export function billingTierIdentity(modelId, actualModelId, audit) {
   const validTier = Number.isSafeInteger(lower) && lower >= 0
     && (upper === null || Number.isSafeInteger(upper) && upper > lower);
   const tier = validTier
-    ? { kind: "tier", promptTokensAtLeast: lower, promptTokensBelow: upper,
+    ? { kind: audit?.tieringState === "assumed" ? "assumed" : "tier", promptTokensAtLeast: lower, promptTokensBelow: upper,
       ...(typeof selected.id === "string" && selected.id.trim() ? { id: selected.id.trim() } : {}) }
     : { kind: audit?.tieringState === "flat" ? "flat" : "unknown", promptTokensAtLeast: null, promptTokensBelow: null };
   return { actualModelId: actual, tier };
@@ -78,7 +78,7 @@ export function mergeBillingTierIntervals(left, right) {
 export function billingTierFromKey(key) {
   try {
     const [actualModelId, kind, promptTokensAtLeast, promptTokensBelow, id] = JSON.parse(key);
-    if (typeof actualModelId !== "string" || !["tier", "flat", "unknown"].includes(kind)) return null;
+    if (typeof actualModelId !== "string" || !["tier", "assumed", "flat", "unknown"].includes(kind)) return null;
     if (id !== undefined && (typeof id !== "string" || !id.trim())) return null;
     return { actualModelId, tier: { kind, promptTokensAtLeast, promptTokensBelow, ...(id ? { id: id.trim() } : {}) } };
   } catch {

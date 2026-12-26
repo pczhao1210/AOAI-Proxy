@@ -366,19 +366,27 @@ export function calculateTokenCost(policy, usage, options = {}) {
   if (!policy) return unknown(counters, "token pricing unavailable", unpricedWrites);
   if (unavailable) return unknown(counters, unavailable, unpricedWrites);
   let tier = null;
+  let tierAssumedReason = "";
   if (policy.tiering) {
-    if (options.estimated) return unknown(counters, "estimated usage cannot select a precise context pricing tier", unpricedWrites);
-    if (!options.inputOnly && !reportedWrites.provided && reportedWrites.protocol === "messages"
+    if (!options.estimated && !options.inputOnly && !reportedWrites.provided && reportedWrites.protocol === "messages"
       && !Object.hasOwn(usage, "prompt_tokens") && policy.tiers.some(row => expectsCacheWriteUsage(row.rates))) {
       markMissingCacheWrites(counters, errors, reportedWrites, usage);
     }
-    if (counters.inputTokens === null) return unknown(counters, errors.inputTokens || "input usage required to select a context pricing tier", unpricedWrites);
-    tier = policy.tiers.find(row => counters.inputTokens >= row.promptTokensAtLeast
-      && (row.promptTokensBelow === null || counters.inputTokens < row.promptTokensBelow));
-    if (!tier) return unknown(counters, "no pricing tier matches input usage", unpricedWrites);
+    if (options.estimated) tierAssumedReason = "estimated usage cannot select a precise context pricing tier";
+    else if (counters.inputTokens === null) tierAssumedReason = errors.inputTokens || "input usage required to select a context pricing tier";
+    else {
+      tier = policy.tiers.find(row => counters.inputTokens >= row.promptTokensAtLeast
+        && (row.promptTokensBelow === null || counters.inputTokens < row.promptTokensBelow));
+      if (!tier) tierAssumedReason = "no pricing tier matches input usage";
+    }
+    if (tierAssumedReason) {
+      // Without exact input evidence, estimate at the lowest context tier; the result is never "priced".
+      tier = policy.tiers.reduce((lowest, row) => row.promptTokensAtLeast < lowest.promptTokensAtLeast ? row : lowest);
+    }
   }
   const rates = tier ? tier.rates : policy.rates;
-  if (!options.inputOnly && !reportedWrites.provided && expectsCacheWriteUsage(rates)) {
+  // Local estimates carry no cache breakdown, so all estimated input is priced as ordinary input.
+  if (!options.estimated && !options.inputOnly && !reportedWrites.provided && expectsCacheWriteUsage(rates)) {
     markMissingCacheWrites(counters, errors, reportedWrites, usage);
   }
   const inputs = [];
@@ -427,13 +435,18 @@ export function calculateTokenCost(policy, usage, options = {}) {
     || (output.length > 0 && output.every(component => component.complete));
   if (counters.inputTokens === null) reasons.add(errors.inputTokens || "input token total is unavailable");
   if (options.estimated) reasons.add("token usage is estimated");
-  const costStatus = complete && !options.estimated ? "priced" : known ? "partial" : "unknown";
+  if (tierAssumedReason) {
+    reasons.add(tierAssumedReason);
+    reasons.add(`estimated at the lowest context pricing tier${tier.id ? ` ${tier.id}` : ""}`);
+  }
+  const costStatus = complete && !options.estimated && !tierAssumedReason ? "priced" : known ? "partial" : "unknown";
   return {
     amount,
     estimatedCostAmount: costStatus === "priced" ? amount : null,
     costStatus,
     reason: [...reasons].join("; "),
     tier,
+    tierAssumed: !!tierAssumedReason,
     counters,
     cacheWrite: summarizeCacheWrite(reportedWrites, writeComponents, options.estimated, invalidWriteZero)
   };

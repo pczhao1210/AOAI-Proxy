@@ -427,6 +427,10 @@ test("billing tier labels preserve integer inclusivity and arbitrary intervals w
   ]) assert.equal(formatBillingTier(tier(...bounds)), label);
   assert.equal(formatBillingTier({ kind: "flat" }), "Not tiered");
   assert.equal(formatBillingTier({ kind: "unknown" }), "Tier not recorded");
+  assert.equal(formatBillingTier({ ...tier(0, 272001), kind: "assumed", id: "short <=272K" }), "short <=272K (estimated)");
+  assert.equal(formatBillingTier({ ...tier(0, 272001), kind: "assumed" },
+    (key, fallback) => ({ "runtime.tierAssumed": "{tier}（估算）" })[key] ?? fallback), "≤272K（估算）");
+  assert.equal(formatBillingTier({ kind: "assumed" }), "Tier not recorded");
   for (const invalid of [undefined, tier(null, null), tier(3, 3), tier(-1, 3), tier(0, 1.5), tier("0", 10)]) {
     assert.equal(formatBillingTier(invalid), "Tier not recorded");
   }
@@ -436,6 +440,7 @@ test("billing rows preserve recorded tiers and settlement counts and sort unknow
   const billingTiers = [
     row("z", { kind: "flat" }),
     row("a", { kind: "unknown" }, { requests: null }),
+    row("a", { ...tier(0, 272001), kind: "assumed" }),
     row("a", tier(272001, null)),
     row("a", tier(0, 272001), { requests: 0 })
   ];
@@ -443,7 +448,7 @@ test("billing rows preserve recorded tiers and settlement counts and sort unknow
   const before = structuredClone(stats);
   const rows = getModelBillingRows("router", stats);
   assert.deepEqual(rows.map(item => [item.actualModelId, formatBillingTier(item.tier), item.requests]), [
-    ["a", "≤272K", 0], ["a", ">272K", 1], ["a", "Tier not recorded", null], ["z", "Not tiered", 1]
+    ["a", "≤272K", 0], ["a", ">272K", 1], ["a", "≤272K (estimated)", 1], ["a", "Tier not recorded", null], ["z", "Not tiered", 1]
   ]);
   assert.deepEqual(stats, before);
   for (const legacy of [

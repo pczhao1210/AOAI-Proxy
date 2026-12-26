@@ -1045,7 +1045,11 @@ the pricing source, policy digest, selected tier/rates and `costStatus`:
 - `unknown`: the request cannot be priced from available evidence.
 
 Missing/invalid input usage and locally estimated token counts cannot select an
-exact context tier. Statistics and budgets keep numerical **known subtotals** for
+exact context tier. Such requests are estimated at the lowest tier: the audit
+records `tieringState: "assumed"` with that tier, the cost is `partial` (never
+`priced`) and statistics show a separate "(estimated)" row. The estimate may be
+lower than the actual charge. Locally estimated usage has no cache breakdown, so
+all of its input is priced as ordinary input. Statistics and budgets keep numerical **known subtotals** for
 compatibility, with `textUnknownCostRequests` marking incompleteness; the admin
 UI presents these as reference costs without an unknown-fee suffix, with a
 single disclaimer below the model-statistics heading: estimates may be incomplete

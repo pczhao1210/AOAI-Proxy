@@ -1668,7 +1668,7 @@ function snapshotPricingAudit(value) {
   return {
     source: value.source || "",
     policyDigest: value.policyDigest || "",
-    ...(["tier", "flat", "unknown"].includes(value.tieringState) ? { tieringState: value.tieringState } : {}),
+    ...(["tier", "assumed", "flat", "unknown"].includes(value.tieringState) ? { tieringState: value.tieringState } : {}),
     tier
   };
 }

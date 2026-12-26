@@ -738,8 +738,10 @@ export default function RuntimeTab({
                                       <td><span className="model-billing-label">{actualStat.actualModelId}</span></td>
                                       <td>
                                         <span className="model-billing-label" title={actualStat.tier?.kind === "unknown"
-                                          ? t("runtime.tierUnknownHelp", "No billing tier was captured for these requests: pricing was unavailable or disabled, usage could not select a tier, or historical tier evidence is missing. Current model cards cannot determine their past tier.")
-                                          : undefined}>
+                                          ? t("runtime.tierUnknownHelp", "No billing tier was captured for these requests: pricing was unavailable or disabled, or historical tier evidence is missing. Current model cards cannot determine their past tier.")
+                                          : actualStat.tier?.kind === "assumed"
+                                            ? t("runtime.tierAssumedHelp", "Usage could not select an exact tier (locally estimated or missing input usage), so these requests were estimated at the lowest context tier. The cost is a partial estimate and may be lower than the actual charge.")
+                                            : undefined}>
                                           {actualStat.tier?.kind === "flat" && cardTierInfo(actualStat.actualModelId)
                                             ? t("runtime.tierHistoricalFlat", "Historical non-tiered")
                                             : formatBillingTier(actualStat.tier, t)}

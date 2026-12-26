@@ -367,10 +367,14 @@ test("missing and invalid required counters are not replaced with fabricated zer
   const outputOnlyKnown = calculateTokenCost(flat, { output_tokens: 10 });
   assert.equal(outputOnlyKnown.costStatus, "partial");
   close(outputOnlyKnown.amount, 100 / 1e6);
-  const unknownTier = calculateTokenCost(tiered, { output_tokens: 10 });
-  assert.equal(unknownTier.costStatus, "unknown");
-  assert.equal(unknownTier.amount, 0);
-  assert.equal(unknownTier.tier, null);
+  const assumedTier = calculateTokenCost(tiered, { output_tokens: 10 });
+  assert.equal(assumedTier.costStatus, "partial");
+  assert.equal(assumedTier.estimatedCostAmount, null);
+  assert.equal(assumedTier.counters.inputTokens, null);
+  assert.equal(assumedTier.tier.id, "short");
+  assert.equal(assumedTier.tierAssumed, true);
+  close(assumedTier.amount, 100 / 1e6);
+  assert.match(assumedTier.reason, /lowest context pricing tier short/);
 });
 
 test("zero rates are free, missing rates are unknown, and zero usage needs no nonexistent rates", () => {
@@ -387,14 +391,24 @@ test("zero rates are free, missing rates are unknown, and zero usage needs no no
   assert.equal(empty.estimatedCostAmount, 0);
 });
 
-test("estimated usage never selects a precise tier; flat estimates remain explicitly partial", () => {
+test("estimated usage is partially priced at the lowest tier; flat estimates remain explicitly partial", () => {
   const usage = { prompt_tokens: 200000, completion_tokens: 10, prompt_tokens_details: { cache_write_tokens: 0 } };
-  const unknown = calculateTokenCost(tiered, usage, { estimated: true });
-  assert.equal(unknown.costStatus, "unknown");
-  assert.equal(unknown.amount, 0);
-  assert.equal(unknown.estimatedCostAmount, null);
-  assert.equal(unknown.tier, null);
-  assert.match(unknown.reason, /estimated/i);
+  const assumed = calculateTokenCost(tiered, usage, { estimated: true });
+  assert.equal(assumed.costStatus, "partial");
+  assert.equal(assumed.estimatedCostAmount, null);
+  assert.equal(assumed.tier.id, "short");
+  assert.equal(assumed.tierAssumed, true);
+  close(assumed.amount, (200000 * 2 + 10 * 10) / 1e6);
+  assert.match(assumed.reason, /estimated usage cannot select a precise context pricing tier/);
+  const exact = calculateTokenCost(tiered, usage);
+  assert.equal(exact.tier.id, "long");
+  assert.equal(exact.tierAssumed, false);
+  // Local estimates have no cache breakdown; their input is priced as ordinary input despite write rates.
+  const local = calculateTokenCost(tiered, { prompt_tokens: 1000, completion_tokens: 10, total_tokens: 1010 },
+    { backendProtocol: "responses", estimated: true });
+  assert.equal(local.costStatus, "partial");
+  assert.equal(local.counters.uncachedInputTokens, 1000);
+  close(local.amount, (1000 * 2 + 10 * 10) / 1e6);
   const estimate = calculateTokenCost(flat, usage, { estimated: true });
   assert.equal(estimate.costStatus, "partial");
   assert.equal(estimate.estimatedCostAmount, null);
@@ -410,7 +424,10 @@ test("inputOnly charges the full tier-selected input at its input rate, ignoring
   assert.equal(cost.amount, 0.8);
   const router = compilePricingPolicy({ inputPer1kTokens: 0.001 });
   assert.equal(calculateTokenCost(router, { input_tokens: 200000 }, { inputOnly: true }).amount, 0.2);
-  assert.equal(calculateTokenCost(tiered, usage, { inputOnly: true, estimated: true }).costStatus, "unknown");
+  const estimatedRouter = calculateTokenCost(tiered, usage, { inputOnly: true, estimated: true });
+  assert.equal(estimatedRouter.costStatus, "partial");
+  assert.equal(estimatedRouter.tier.id, "short");
+  close(estimatedRouter.amount, 0.4);
 });
 
 test("unproven OpenAI cache-write names are not invented or inferred from uncached input", () => {
@@ -651,8 +668,10 @@ test("cache-write component pricing respects selected tiers and never mistakes r
   assert.equal(router.cacheWrite.estimatedCostAmount, null);
   assert.equal(router.cacheWrite.costStatus, "unknown");
   const estimate = calculateTokenCost(tiered, usage, { backendProtocol: "messages", estimated: true });
+  assert.equal(estimate.tier.id, "short");
   assert.equal(estimate.cacheWrite.tokens, 1);
-  assert.equal(estimate.cacheWrite.costStatus, "unknown");
+  assert.equal(estimate.cacheWrite.costStatus, "partial");
+  assert.equal(estimate.cacheWrite.estimatedCostAmount, null);
 });
 
 test("write-priced OpenAI policies require reported writes while legacy policies and router fees remain compatible", () => {
@@ -699,10 +718,12 @@ test("write-priced Messages usage cannot fabricate missing cache creation or a p
   assert.equal(flatMissing.cacheWrite.tokens, null);
   close(flatMissing.amount, (5 * 0.2 + 10) / 1e6);
   const tierMissing = calculateTokenCost(tiered, usage, { backendProtocol: "messages" });
-  assert.equal(tierMissing.costStatus, "unknown");
-  assert.equal(tierMissing.tier, null);
-  assert.equal(tierMissing.amount, 0);
+  assert.equal(tierMissing.costStatus, "partial");
+  assert.equal(tierMissing.tier.id, "short");
+  assert.equal(tierMissing.tierAssumed, true);
+  close(tierMissing.amount, (5 * 0.2 + 10) / 1e6);
   assert.equal(tierMissing.counters.inputTokens, null);
+  assert.equal(tierMissing.counters.cacheWriteTokens, null);
   const reportedTotal = calculateTokenCost(tiered, { ...usage, prompt_tokens: 15 }, { backendProtocol: "messages" });
   assert.equal(reportedTotal.costStatus, "partial");
   assert.equal(reportedTotal.tier.id, "short");

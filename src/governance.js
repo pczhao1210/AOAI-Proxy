@@ -334,6 +334,11 @@ function resolvePricing(config, model, descriptor = null, context = null) {
   });
 }
 
+function tieringState(cost, resolution) {
+  if (cost.tier) return cost.tierAssumed ? "assumed" : "tier";
+  return resolution.pricing && !resolution.pricing.tiering ? "flat" : "unknown";
+}
+
 function isModelRouterRequest(model) {
   return matchesPricingCandidate(model, "model-router");
 }
@@ -370,7 +375,7 @@ function estimateUsageCost(config, model, usage, actualModelName, metadata = {})
     actualCost = calculateTokenCost(resolution.pricing, usage, options);
     actualSource = resolution.pricing ? resolution.source : "";
     actualAudit = { source: resolution.source, policyDigest: resolution.policyDigest, tier: actualCost.tier,
-      tieringState: actualCost.tier ? "tier" : resolution.pricing && !resolution.pricing.tiering ? "flat" : "unknown" };
+      tieringState: tieringState(actualCost, resolution) };
   }
 
   let routerCost = null;
@@ -384,7 +389,7 @@ function estimateUsageCost(config, model, usage, actualModelName, metadata = {})
     routerCost = calculateTokenCost(resolution.pricing, usage, { ...options, inputOnly: true });
     modelRouterSource = resolution.pricing ? resolution.source : "";
     routerAudit = { source: resolution.source, policyDigest: resolution.policyDigest, tier: routerCost.tier,
-      tieringState: routerCost.tier ? "tier" : resolution.pricing && !resolution.pricing.tiering ? "flat" : "unknown" };
+      tieringState: tieringState(routerCost, resolution) };
   }
 
   const actualModelCostAmount = actualCost.amount;

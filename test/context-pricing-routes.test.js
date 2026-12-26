@@ -134,9 +134,13 @@ test("all text directions settle JSON and SSE from upstream usage once without c
     });
     assert.match(interrupted.text, /UPSTREAM_INCOMPLETE_STREAM|upstream responses stream ended/);
     const after = (await ctx.adminRequest("/admin/api/stats")).json.perModel["billing-responses"];
-    assert.equal(after.estimatedCostAmount, before.estimatedCostAmount);
+    assert.ok(after.estimatedCostAmount > before.estimatedCostAmount, "Estimated usage is priced at the lowest tier");
     assert.equal(after.textUnknownCostRequests, 1);
-    assert.equal(after.billingTiers.find((row) => row.tier.kind === "unknown")?.requests, 1);
+    const assumed = after.billingTiers.find((row) => row.tier.kind === "assumed");
+    assert.equal(assumed?.requests, 1);
+    assert.equal(assumed.tier.id, "short");
+    assert.ok(Math.abs(assumed.estimatedCostAmount - (after.estimatedCostAmount - before.estimatedCostAmount)) < 1e-12);
+    assert.equal(after.billingTiers.some((row) => row.tier.kind === "unknown"), false);
   }, {
     upstreamHandler({ req, res, body }) {
       if (!String(body?.model).startsWith("billing-")) return false;
