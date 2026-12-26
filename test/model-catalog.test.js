@@ -1013,7 +1013,7 @@ test("MAI image route plans use the Foundry provider endpoint", () => {
   }
 });
 
-test("GPT-6.2 cards import native profiles and retain safe, complete Azure price references", () => {
+test("GPT-6.2 cards import native profiles and Azure prices billed at the default 30-minute cache TTL", () => {
   const definitions = listPricingDefinitions();
   for (const [id, shortRates, longRates] of [
     ["gpt-6.2-sol", [2, 0.1, 2.5, 5, 10], [4, 0.2, 5, 10, 15]],
@@ -1042,9 +1042,10 @@ test("GPT-6.2 cards import native profiles and retain safe, complete Azure price
     assert.deepEqual(card.pricing.tiers.map(tier => [
       tier.id, tier.promptTokensBelow ?? null, tier.promptTokensAtLeast ?? null
     ]), [["short <=272K", 272001, null], ["long >272K", null, 272001]]);
-    const reference = compilePricingPolicy(card.pricing);
+    assert.deepEqual(getModelCardPricing(card), card.pricing);
+    const policy = compilePricingPolicy(getModelCardPricing(card));
     for (const [input, index] of [[271999, 0], [272000, 0], [272001, 1]]) {
-      const cost = calculateTokenCost(reference, {
+      const cost = calculateTokenCost(policy, {
         input_tokens: input, output_tokens: 1000,
         input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 2000 }
       }, { backendProtocol: "responses" });
@@ -1054,15 +1055,13 @@ test("GPT-6.2 cards import native profiles and retain safe, complete Azure price
       assert.equal(cost.tier.id, index ? "long >272K" : "short <=272K");
       assert.equal(cost.costStatus, "priced");
       assert.ok(Math.abs(cost.amount - expected) < 1e-12);
-      assert.equal(Object.hasOwn(reference.tiers[index].rates, "cacheWrite12hPer1mTokens"), false);
+      assert.equal(Object.hasOwn(policy.tiers[index].rates, "cacheWrite12hPer1mTokens"), false);
     }
-    assert.equal(card.pricingCatalogEntry, null);
-    assert.equal(getModelCardPricing(card), null);
     const importedConfig = { models: [] };
     const model = buildModelFromPricingTemplate(card, "azure", importedConfig);
     importedConfig.models.push(model);
     upsertPricingCatalogEntry(importedConfig, card);
-    assert.equal(importedConfig.access?.pricingCatalog?.[id], undefined);
+    assert.deepEqual(importedConfig.access.pricingCatalog[id], card.pricing);
     assert.equal(model.targetModel, id);
     assert.equal(model.pricingRef, id);
     assert.deepEqual(model.routes, { "chat/completions": "responses" });
@@ -1083,7 +1082,7 @@ test("GPT-6.2 cards import native profiles and retain safe, complete Azure price
   }
 });
 
-test("GPT-6.3 Astra routes to OpenAI Responses without importing reference-only pricing", () => {
+test("GPT-6.3 Astra routes to OpenAI Responses and imports default-TTL pricing", () => {
   const definitions = listPricingDefinitions();
   const id = "gpt-6.3-astra";
   const card = definitions.find(definition => definition.id === id);
@@ -1098,8 +1097,8 @@ test("GPT-6.3 Astra routes to OpenAI Responses without importing reference-only 
   upsertPricingCatalogEntry(imported, card);
   assert.equal(model.targetModel, id);
   assert.equal(model.pricingRef, id);
-  assert.equal(imported.access?.pricingCatalog?.[id], undefined);
-  assert.equal(getModelCardPricing(card), null);
+  assert.deepEqual(imported.access.pricingCatalog[id], card.pricing);
+  assert.deepEqual(getModelCardPricing(card), card.pricing);
   assert.equal(card.pricing.sourceType, "openai-official");
   assert.deepEqual(card.pricing.tiers.map(tier => [
     tier.inputPer1mTokens, tier.cachedInputPer1mTokens, tier.cacheWritePer1mTokens,
@@ -1376,14 +1375,14 @@ test("Sonnet 5.5 preserves native hosting, distinct thinking controls and source
   assert.equal(resolveRoutePlan({ routeKey: "messages", model, upstream, descriptor }).backendRouteKey, "messages");
 });
 
-test("GPT-6.1 Terra preserves native routes, verified Azure prices, opt-out and unknown defaults", () => {
+test("GPT-6.1 Terra preserves native routes, verified automatic Azure prices and unknown defaults", () => {
   const card = listPricingDefinitions().find(card => card.id === "gpt-6.1-terra");
   assert.equal(card.provider, "azure-openai");
   assert.equal(card.modelVersion, "2026-10-26");
   assert.deepEqual([card.contextWindow, card.maxInputTokens, card.maxOutputTokens], [1050000, 922000, 128000]);
   assert.equal(card.defaultInterface, "responses");
   assert.equal(card.pricing.status, "published");
-  assert.equal(getModelCardPricing(card), null);
+  assert.deepEqual(getModelCardPricing(card), card.pricing);
   const model = buildModelFromPricingTemplate(card, "azure", { models: [] });
   assert.equal(model.targetModel, card.id);
   assert.deepEqual(model.routes, { "chat/completions": "responses" });
@@ -1399,9 +1398,9 @@ test("GPT-6.1 Terra preserves native routes, verified Azure prices, opt-out and 
     assert.equal(plan.backendRouteKey, "responses");
     assert.equal(plan.targetUrl, "https://example.openai.azure.com/openai/v1/responses");
   }
-  const imported = { access: { pricingCatalog: { [card.id]: { inputPer1mTokens: 0 } } } };
+  const imported = { access: { pricingCatalog: {} } };
   upsertPricingCatalogEntry(imported, card);
-  assert.deepEqual(imported.access.pricingCatalog[card.id], { inputPer1mTokens: 0 });
+  assert.deepEqual(imported.access.pricingCatalog[card.id], card.pricing);
   const policy = compilePricingPolicy(card.pricing);
   assert.deepEqual(policy.tiers.map(tier => tier.rates), [
     { inputPer1mTokens: 1, cachedInputPer1mTokens: 0.05, cacheWritePer1mTokens: 1.25, outputPer1mTokens: 5 },

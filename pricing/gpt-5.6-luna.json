@@ -58,7 +58,8 @@
         "inputPer1mTokens": 0.2,
         "cachedInputPer1mTokens": 0.02,
         "cacheWritePer1mTokens": 0.25,
-        "outputPer1mTokens": 1.2
+        "outputPer1mTokens": 1.2,
+        "cacheWrite12hPer1mTokens": 0.5
       },
       {
         "id": "long >272K",
@@ -67,7 +68,8 @@
         "inputPer1mTokens": 0.4,
         "cachedInputPer1mTokens": 0.04,
         "cacheWritePer1mTokens": 0.5,
-        "outputPer1mTokens": 1.8
+        "outputPer1mTokens": 1.8,
+        "cacheWrite12hPer1mTokens": 1
       }
     ]
   },
@@ -85,13 +87,15 @@
     "pricing": "https://prices.azure.com/api/retail/prices",
     "tiering": "https://developers.openai.com/api/docs/pricing",
     "pricingReference": "https://developers.openai.com/api/docs/pricing",
-    "azurePricing": "https://azure.microsoft.com/en-us/pricing/details/azure-openai/"
+    "azurePricing": "https://azure.microsoft.com/en-us/pricing/details/azure-openai/",
+    "cacheRetention": "https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching"
   },
   "notes": [
     "The screenshot labels short context as at most 272K input tokens. This request's input, including cache, selects the long rate only above 272000; the selected rate applies to the entire request.",
     "Azure's model table lists version 2026-07-09 while its reasoning matrix labels 2026-06-25; the model-table version is retained, but the exact Azure lifecycle label is not explicit and status remains unknown.",
     "Azure Chat function tools fail unless reasoning_effort is none; Responses is the documented tool path. The Chat-to-Responses route is proxy policy, not a native Chat capability claim.",
-    "Azure distinguishes short/long-context meters. The retained whole-request threshold and tier IDs follow the existing independently sourced or administrator-approved policy; this source update does not infer a numeric boundary from a meter name. Cache-write meter rates do not establish an Azure retention TTL.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure OpenAI GPT5', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained."
+    "Azure distinguishes short/long-context meters. The retained whole-request threshold and tier IDs follow the existing independently sourced or administrator-approved policy; this source update does not infer a numeric boundary from a meter name.",
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure OpenAI GPT5', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained.",
+    "Cache writes are billed at Azure's default prompt-cache lifetime. When prompt_cache_options.ttl is omitted, GPT-5.6 and later keep writes for 30 minutes, the only Chat Completions lifetime; pricing.tiers[].cacheWritePer1mTokens is that 30-minute Std Gl meter (1.25x input) and prices reported cache_write_tokens. pricing.tiers[].cacheWrite12hPer1mTokens is the opt-in Responses 12-hour meter (2.5x input), kept as reference metadata. Usage does not report the TTL, so explicitly requested 12-hour writes are estimated at the 30-minute rate."
   ]
 }

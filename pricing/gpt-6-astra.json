@@ -56,7 +56,8 @@
         "inputPer1mTokens": 10,
         "cachedInputPer1mTokens": 1,
         "cacheWritePer1mTokens": 12.5,
-        "outputPer1mTokens": 50
+        "outputPer1mTokens": 50,
+        "cacheWrite12hPer1mTokens": 25
       },
       {
         "id": "long >272K",
@@ -66,7 +67,8 @@
         "inputPer1mTokens": 20,
         "cachedInputPer1mTokens": 2,
         "cacheWritePer1mTokens": 25,
-        "outputPer1mTokens": 75
+        "outputPer1mTokens": 75,
+        "cacheWrite12hPer1mTokens": 50
       }
     ]
   },
@@ -80,12 +82,15 @@
     "capabilities": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#gpt-6",
     "limits": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#gpt-6",
     "lifecycle": "https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure#gpt-6",
-    "pricing": "https://azure.microsoft.com/en-us/blog/gpt-6-astra-sol-and-luna-for-production-agents-in-microsoft-foundry/"
+    "pricing": "https://azure.microsoft.com/en-us/blog/gpt-6-astra-sol-and-luna-for-production-agents-in-microsoft-foundry/",
+    "cacheWrite12hPricing": "https://prices.azure.com/api/retail/prices",
+    "cacheRetention": "https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching"
   },
   "notes": [
     "The tier table contains Global Standard short/long-context rates, including cache writes; rates are stored only in pricing.tiers, not duplicated at the root.",
     "The administrator-specified whole-request policy selects the long tier only when this request's input, including cache, exceeds 272000 tokens. Exactly 272000 remains short; session totals and output length do not select the tier.",
     "The cited Azure post supplies Global Standard prices but does not establish this numeric threshold or whole-request rule. These policy choices were explicitly supplied by the administrator, not independently verified from that source.",
-    "Azure lists version 2026-09-03 but the exact model row does not explicitly label GA or Preview; status remains unknown. The Azure capability matrix does not specify a Chat-versus-Responses tool restriction."
+    "Azure lists version 2026-09-03 but the exact model row does not explicitly label GA or Preview; status remains unknown. The Azure capability matrix does not specify a Chat-versus-Responses tool restriction.",
+    "Cache writes are billed at Azure's default prompt-cache lifetime. When prompt_cache_options.ttl is omitted, GPT-5.6 and later keep writes for 30 minutes, the only Chat Completions lifetime; pricing.tiers[].cacheWritePer1mTokens is that 30-minute Std Gl meter (1.25x input) and prices reported cache_write_tokens. pricing.tiers[].cacheWrite12hPer1mTokens is the opt-in Responses 12-hour meter (2.5x input), kept as reference metadata. Usage does not report the TTL, so explicitly requested 12-hour writes are estimated at the 30-minute rate."
   ]
 }

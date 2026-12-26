@@ -12,6 +12,14 @@ expand into complete runtime/admin objects; old full cards remain accepted.
 - Write token rates in USD per **1M tokens**, using `inputPer1mTokens`,
   `cachedInputPer1mTokens`, `cacheWritePer1mTokens` (or explicit TTL rates), and
   `outputPer1mTokens`. Do not store a second per-1K representation.
+- Bill cache writes by the hosting provider's default cache lifetime when usage
+  does not report a TTL. For Azure GPT-5.6 and later, an omitted
+  `prompt_cache_options.ttl` means 30 minutes, so `cacheWritePer1mTokens` is
+  the default (non-`12hr`) write meter. Record longer opt-in lifetimes as
+  reference fields such as `cacheWrite12hPer1mTokens`; they are not executable
+  and do not justify `pricingCatalogEntry: null`. Messages cards keep
+  `cacheWrite5mPer1mTokens`/`cacheWrite1hPer1mTokens` because usage reports
+  each TTL.
 - Flat prices live directly under `pricing`. For whole-request prices, write
   rates only in `pricing.tiers`, with `tiering` and explicit interval bounds.
   Do not duplicate the short tier at the root. Unknown/unpublished rates are
@@ -290,6 +298,36 @@ Its ordinary template uses the Foundry card's Preview version, limits and
 native interfaces; its prices are commercial Azure Global Standard meters.
 On a Copilot binding, only that channel's discovered routes and explicit
 mapping price apply, not the Foundry default or rate.
+
+#### 2026-12-26 default cache-lifetime pricing
+
+- Cache writes are billed at the hosting provider's default lifetime. Azure's
+  [prompt caching guide](https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching)
+  gives GPT-5.6 and later a 30-minute minimum lifetime when
+  `prompt_cache_options.ttl` is omitted. Chat Completions supports only that
+  lifetime, and `12h` is an explicit Responses opt-in. OpenAI documents the
+  same default for its API.
+- Azure Retail Prices API separates the default `Cd Wr` meters (1.25× input)
+  from `Cd Wr 12hr` meters (2.5× input). The 12-hour meters took effect on
+  2026-11-01, or 2026-12-01 for GPT-6.3 Astra. All eleven GPT-5.6+ cards keep
+  the default rate in `cacheWritePer1mTokens`, which prices reported
+  `cache_write_tokens`. They now record the 12-hour Global Standard rate in
+  `cacheWrite12hPer1mTokens` as reference metadata. Data Zone, Flex and
+  provisioned 12-hour meters are not selected.
+- GPT-6.1 Terra, GPT-6.2 Sol/Astra and GPT-6.3 Astra no longer set
+  `pricingCatalogEntry: null`. Their only blockers were the cache-lifetime
+  choice and, for Terra, Azure meters that have since been verified. Template
+  import now copies the full tiered policy. Administrator overrides still take
+  precedence, and historical events are not repriced.
+- Usage reports a single `cache_write_tokens` count without a TTL. A Responses
+  request that explicitly sets `prompt_cache_options.ttl: "12h"` is therefore
+  estimated at the 30-minute rate, half the actual write charge. For workloads
+  that depend on 12-hour writes, use an administrator price override.
+- Messages cards are unchanged: Anthropic usage reports 5-minute and 1-hour
+  write counts separately, priced at their own rates. Models before GPT-5.6
+  have no cache-write charge.
+- This supersedes the cache-lifetime opt-out descriptions in the GPT-6.1 Terra,
+  GPT-6.2 and GPT-6.3 Astra entries below.
 
 #### 2026-12-21 catalog additions
 
@@ -906,6 +944,12 @@ reported combined count; TTL-specific rates require the corresponding breakdown.
 Unreported provider-specific write counts are not invented from uncached input.
 Observed writes without a usable rate remain unpriced rather than being billed
 as ordinary input.
+
+Chat and Responses `cache_write_tokens` do not report a lifetime, so they use
+`cacheWritePer1mTokens`, the provider's default-lifetime rate. On Azure GPT-5.6
+and later, that is the 30-minute rate. Reference-only longer-lifetime fields
+such as `cacheWrite12hPer1mTokens` are ignored by the runtime. Explicit
+12-hour Responses writes are therefore estimated at the default rate.
 
 Azure documents `prompt_tokens_details.cache_write_tokens` for Chat on GPT-5.6
 and later. OpenAI's [prompt-cache cost example](https://developers.openai.com/api/docs/guides/prompt-caching#monitor-cache-performance)

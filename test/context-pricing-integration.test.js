@@ -47,20 +47,6 @@ test("xAI Grok prices remain references and do not create automatic Azure costs"
   }
 });
 
-test("GPT-6.2 cache TTL reference prices do not create automatic costs", () => {
-  for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
-    const config = { models: [{ id, pricingRef: id }] };
-    for (const input of [272000, 272001]) {
-      const { cost } = settle(config, {
-        input_tokens: input, output_tokens: 1000,
-        input_tokens_details: { cached_tokens: 1000, cache_write_tokens: 2000 }
-      }, id, { backendRouteKey: "responses" });
-      assert.equal(cost.costStatus, "unknown", id);
-      assert.equal(cost.estimatedCostAmount, null, id);
-    }
-  }
-});
-
 test("GPT catalog policies select the whole-request rate only above 272000 input tokens", () => {
   for (const [id, shortRates, longRates] of [
     ["gpt-5.4", [2.5, 0.25, 15], [5, 0.5, 22.5]],
@@ -97,14 +83,19 @@ test("GPT catalog policies select the whole-request rate only above 272000 input
   }
 });
 
-test("GPT cache-write prices use the selected request tier without charging ordinary input twice", () => {
+test("GPT cache-write prices use the default 30-minute TTL rate for the selected request tier", () => {
   for (const [id, shortRates, longRates] of [
     ["gpt-5.6-sol", [4, 0.4, 5, 20], [8, 0.8, 10, 30]],
     ["gpt-5.6-terra", [2, 0.2, 2.5, 12], [4, 0.4, 5, 18]],
     ["gpt-5.6-luna", [0.2, 0.02, 0.25, 1.2], [0.4, 0.04, 0.5, 1.8]],
     ["gpt-6-astra", [10, 1, 12.5, 50], [20, 2, 25, 75]],
     ["gpt-6-sol", [2, 0.2, 2.5, 10], [4, 0.4, 5, 15]],
-    ["gpt-6-luna", [0.1, 0.01, 0.125, 0.5], [0.2, 0.02, 0.25, 0.75]]
+    ["gpt-6-luna", [0.1, 0.01, 0.125, 0.5], [0.2, 0.02, 0.25, 0.75]],
+    ["gpt-6.1-sol", [2, 0.1, 2.5, 10], [4, 0.2, 5, 15]],
+    ["gpt-6.1-terra", [1, 0.05, 1.25, 5], [2, 0.1, 2.5, 7.5]],
+    ["gpt-6.2-sol", [2, 0.1, 2.5, 10], [4, 0.2, 5, 15]],
+    ["gpt-6.2-astra", [8, 0.4, 10, 40], [16, 0.8, 20, 60]],
+    ["gpt-6.3-astra", [8, 0.4, 10, 40], [16, 0.8, 20, 60]]
   ]) {
     const config = { models: [{ id, pricingRef: id }] };
     for (const input of [272000, 272001]) {

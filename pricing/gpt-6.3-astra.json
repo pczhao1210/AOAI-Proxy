@@ -76,7 +76,6 @@
       }
     ]
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "routes": {
       "chat/completions": "responses"
@@ -91,14 +90,15 @@
     "parameters": "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create",
     "protocols": "https://developers.openai.com/api/docs/guides/migrate-to-responses#additional-differences",
     "pricing": "https://developers.openai.com/api/docs/models/gpt-6.3-astra#pricing",
-    "audioPricing": "https://developers.openai.com/api/docs/pricing#audio-understanding"
+    "audioPricing": "https://developers.openai.com/api/docs/pricing#audio-understanding",
+    "cacheRetention": "https://developers.openai.com/api/docs/guides/prompt-caching"
   },
   "notes": [
-    "This card selects the public OpenAI API. The Foundry catalog shows an Azure revision and a GA label, but explicitly says testing is ongoing. Its revision is not an OpenAI API modelVersion, and no separate OpenAI snapshot or exact Azure rate was verified.",
+    "This card selects the public OpenAI API. The Foundry catalog shows an Azure revision and a GA label, but explicitly says testing is ongoing. Its revision is not an OpenAI API modelVersion, and no separate OpenAI snapshot was verified. On 2026-12-26, Azure Retail Prices API listed exact 6.3 astra Std Gl meters equal to these OpenAI rates; this card's hosting selection is unchanged.",
     "Bind the template to an OpenAI upstream at https://api.openai.com with responses=/v1/responses and chat/completions=/v1/chat/completions. The template uses Responses for Chat requests; native audio input, video understanding via video_read, and persistent reasoning are Responses features, not transcription or video-generation endpoints.",
     "OpenAI's exact-model reasoning guide lists max for both parameter paths, unlike the Azure profiles for earlier Astra models. protocolProfiles.chat/completions.reasoning.default and protocolProfiles.responses.reasoning.default remain unpublished; persistent reasoning separately requires omitting effort.",
     "The rates are OpenAI Standard text rates, not Azure charges. Exactly 272000 input tokens stays in the short tier; above that, long rates apply to the entire request. Batch is half and Fast is twice the matching Standard text rate.",
     "The short-context Standard audio input and cache-read prices use the same per-token rates as short-context text. Audio counts about 600 tokens per minute for context and 1200 billed tokens per minute, including the multiplier.",
-    "pricing.tiers[].cacheWritePer1mTokens is for 30 minutes. pricing.tiers[].cacheWrite12hPer1mTokens is reference-only. Automatic token pricing is disabled because the runtime cannot select the longer TTL rate."
+    "Cache writes are billed at the default prompt-cache lifetime. OpenAI and Azure both keep GPT-5.6 and later writes for 30 minutes when prompt_cache_options.ttl is omitted; pricing.tiers[].cacheWritePer1mTokens is that 30-minute rate (1.25x input) and prices reported cache_write_tokens. pricing.tiers[].cacheWrite12hPer1mTokens is the opt-in Responses 12-hour rate (2.5x input), kept as reference metadata. Usage does not report the TTL, so explicitly requested 12-hour writes are estimated at the 30-minute rate."
   ]
 }

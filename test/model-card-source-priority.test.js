@@ -126,7 +126,7 @@ test("Azure source priority records exact direct and Fireworks Global rates with
   }
 });
 
-test("GPT cards prefer verified Azure prices without changing their existing pricing opt-in state", async () => {
+test("GPT cards prefer verified Azure prices and import them as automatic pricing", async () => {
   const definitions = listPricingDefinitions();
   for (const file of gptSourceUpgrades) {
     const raw = await rawCard(file);
@@ -134,16 +134,11 @@ test("GPT cards prefer verified Azure prices without changing their existing pri
     assert.equal(raw.pricing.status, "published", file);
     assert.equal(raw.sources.pricing, retailUrl, file);
     assert.equal(raw.sources.azurePricing, "https://azure.microsoft.com/en-us/pricing/details/azure-openai/", file);
-    assert.equal(Object.hasOwn(raw, "pricingCatalogEntry"), file === "gpt-6.1-terra", file);
+    assert.equal(Object.hasOwn(raw, "pricingCatalogEntry"), false, file);
     const card = definitions.find(card => card.id === raw.id);
     const config = {};
     upsertPricingCatalogEntry(config, card);
-    assert.deepEqual(config.access?.pricingCatalog?.[raw.id], file === "gpt-6.1-terra" ? undefined : card.pricing, file);
-    const override = { access: { pricingCatalog: { [raw.id]: { inputPer1mTokens: 0 } } } };
-    if (file === "gpt-6.1-terra") {
-      upsertPricingCatalogEntry(override, card);
-      assert.deepEqual(override.access.pricingCatalog[raw.id], { inputPer1mTokens: 0 });
-    }
+    assert.deepEqual(config.access?.pricingCatalog?.[raw.id], card.pricing, file);
   }
 });
 

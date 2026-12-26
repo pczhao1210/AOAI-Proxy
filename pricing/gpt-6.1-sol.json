@@ -56,7 +56,8 @@
         "inputPer1mTokens": 2,
         "cachedInputPer1mTokens": 0.1,
         "cacheWritePer1mTokens": 2.5,
-        "outputPer1mTokens": 10
+        "outputPer1mTokens": 10,
+        "cacheWrite12hPer1mTokens": 5
       },
       {
         "id": "long >272K",
@@ -66,7 +67,8 @@
         "inputPer1mTokens": 4,
         "cachedInputPer1mTokens": 0.2,
         "cacheWritePer1mTokens": 5,
-        "outputPer1mTokens": 15
+        "outputPer1mTokens": 15,
+        "cacheWrite12hPer1mTokens": 10
       }
     ]
   },
@@ -84,7 +86,8 @@
     "reasoningDefault": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
     "pricing": "https://prices.azure.com/api/retail/prices",
     "tiering": "https://developers.openai.com/api/docs/models/gpt-6.1-sol",
-    "azurePricing": "https://azure.microsoft.com/en-us/pricing/details/azure-openai/"
+    "azurePricing": "https://azure.microsoft.com/en-us/pricing/details/azure-openai/",
+    "cacheRetention": "https://learn.microsoft.com/azure/foundry/openai/how-to/prompt-caching"
   },
   "notes": [
     "Microsoft lists model version 2026-09-29 and Global Standard availability. Both Chat Completions and Responses are native; the exact-model capability table limits function tools and parallel tool calling to Responses. This is provider metadata, not a proxy preflight rejection policy.",
@@ -94,6 +97,7 @@
     "Azure lists exact model version 2026-09-29 but its exact model row does not explicitly label GA or Preview; status remains unknown.",
     "Azure Retail Prices API's Azure OpenAI GPT6 product publishes 6.1-sol ShortCo/LongCo input, cached-input, cache-write and output Std Gl meters, effective 2026-10-01. Checked on 2026-10-11, all eight meters use USD per 1M tokens and agree across 26 returned regions. This card uses Global Standard consumption rates, not Flex or Data Zone rates; deployment-specific discounts are not included.",
     "The Azure API distinguishes short/long-context meters but does not publish their numeric boundary. OpenAI's exact-model documentation independently establishes the whole-request threshold: input including cache above 272000 tokens selects long-context rates for the entire request. Exactly 272000 remains short; session totals and output length do not select the tier. These rates and bounds are not inherited from GPT-6 Sol.",
-    "Automatic Azure Global Standard pricing is enabled for new imports. Existing administrator prices require explicit review and save; historical unclassified usage and recorded costs are not recalculated."
+    "Automatic Azure Global Standard pricing is enabled for new imports. Existing administrator prices require explicit review and save; historical unclassified usage and recorded costs are not recalculated.",
+    "Cache writes are billed at Azure's default prompt-cache lifetime. When prompt_cache_options.ttl is omitted, GPT-5.6 and later keep writes for 30 minutes, the only Chat Completions lifetime; pricing.tiers[].cacheWritePer1mTokens is that 30-minute Std Gl meter (1.25x input) and prices reported cache_write_tokens. pricing.tiers[].cacheWrite12hPer1mTokens is the opt-in Responses 12-hour meter (2.5x input), kept as reference metadata. Usage does not report the TTL, so explicitly requested 12-hour writes are estimated at the 30-minute rate."
   ]
 }

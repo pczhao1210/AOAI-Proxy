@@ -399,6 +399,20 @@ test("GPT-6.1 Sol raw card is complete without loader-supplied reasoning metadat
   }
 });
 
+test("GPT-5.6 and later cards bill cache writes at the default 30-minute TTL and keep 12-hour rates as references", async () => {
+  const ids = ["gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-astra", "gpt-6-luna", "gpt-6-sol",
+    "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"];
+  for (const id of ids) {
+    const card = JSON.parse(await fs.readFile(new URL(`../pricing/${id}.json`, import.meta.url), "utf8"));
+    assert.equal(Object.hasOwn(card, "pricingCatalogEntry"), false, id);
+    assert.match(card.sources.cacheRetention, /prompt-caching$/, id);
+    for (const tier of card.pricing.tiers) {
+      assert.equal(tier.cacheWritePer1mTokens, tier.inputPer1mTokens * 1.25, `${id} ${tier.id}`);
+      assert.equal(tier.cacheWrite12hPer1mTokens, tier.inputPer1mTokens * 2.5, `${id} ${tier.id}`);
+    }
+  }
+});
+
 test("GPT-6.2 raw cards preserve reasoning choices without inventing Azure defaults", async () => {
   for (const id of ["gpt-6.2-sol", "gpt-6.2-astra"]) {
     const card = JSON.parse(await fs.readFile(new URL(`../pricing/${id}.json`, import.meta.url), "utf8"));
@@ -515,7 +529,7 @@ test("October additions retain raw reference metadata without loader-supplied de
     assert.equal(reasoning.parameter, protocol === "responses" ? "reasoning.effort" : "reasoning_effort");
     assert.equal(Object.hasOwn(reasoning, "default"), false);
   }
-  assert.equal(terra.pricingCatalogEntry, null);
+  assert.equal(Object.hasOwn(terra, "pricingCatalogEntry"), false);
   const deepseek = JSON.parse(await fs.readFile(new URL("../pricing/deepseek-v4.1-flash-1017.json", import.meta.url), "utf8"));
   assert.equal(deepseek.proxyTemplate.targetModel, "FW-Deepseek-v4.1-Flash-1017");
   assert.equal(deepseek.pricingCatalogEntry, null);
