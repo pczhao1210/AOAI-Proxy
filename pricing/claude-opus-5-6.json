@@ -40,6 +40,7 @@
     "status": "published",
     "inputPer1mTokens": 4,
     "cachedInputPer1mTokens": 0.2,
+    "cacheWritePer1mTokens": 5,
     "cacheWrite5mPer1mTokens": 5,
     "cacheWrite1hPer1mTokens": 8,
     "outputPer1mTokens": 20
@@ -61,6 +62,7 @@
     "Structured outputs can stop with schema_enforcement_failed, and nonstandard JSON Schema keywords such as nullable are rejected by the upstream. The output-300k batch beta is unavailable for this model.",
     "Anthropic requires 30-day data retention for Opus 5.6 unless the organization is approved for zero data retention; ineligible ZDR requests are rejected. This is a provider access policy, not a local rejection rule.",
     "Anthropic's exact-model pricing table publishes USD 4 input, 0.20 cache read, 5 and 8 for 5-minute and 1-hour cache writes, and 20 output per 1M tokens. Fast mode (USD 8/40) is a separate offering not represented by this card.",
-    "maxInputTokens remains unpublished and is not inferred from contextWindow. Azure CCU billing delegates per-model token rates to Anthropic's official table before contractual discounts; the US Data Zone multiplier is not represented by this base price."
+    "maxInputTokens remains unpublished and is not inferred from contextWindow. Azure CCU billing delegates per-model token rates to Anthropic's official table before contractual discounts; the US Data Zone multiplier is not represented by this base price.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

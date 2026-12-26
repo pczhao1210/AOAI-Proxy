@@ -360,9 +360,13 @@ function estimateUsageCost(config, model, usage, actualModelName, metadata = {})
     const pricingDescriptor = pricingModelResolution.model === capturedModel
       ? metadata.modelDescriptor
       : resolveModelDescriptor(pricingModelResolution.model?.id);
-    const resolution = copilot
-      ? compilePricingResolution(model.pricing, `channel.${model.selectedBinding.channelId}`)
-      : resolvePricing(pricingConfig, pricingModelResolution.model, pricingDescriptor, context);
+    // A Copilot mapping row price is channel-specific; otherwise the canonical model shares the Foundry pricing chain.
+    const resolution = !copilot
+      ? resolvePricing(pricingConfig, pricingModelResolution.model, pricingDescriptor, context)
+      : model.pricing && Object.keys(model.pricing).length
+        ? compilePricingResolution(model.pricing, `channel.${model.selectedBinding.channelId}`)
+        : resolvePricing(pricingConfig, { id: model.id, targetModel: model.targetModel,
+          pricingRef: model.pricingRef, displayName: model.displayName }, metadata.modelDescriptor, context);
     actualCost = calculateTokenCost(resolution.pricing, usage, options);
     actualSource = resolution.pricing ? resolution.source : "";
     actualAudit = { source: resolution.source, policyDigest: resolution.policyDigest, tier: actualCost.tier,

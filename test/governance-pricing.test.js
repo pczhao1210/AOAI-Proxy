@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { acquireRequestGovernance, getGovernanceSnapshot, recordGovernanceMediaUsage, recordGovernanceUsage } from "../src/governance.js";
+import { listPricingDefinitions } from "../src/pricing-library.js";
 
 const ROUTER = { id: "model-router", targetModel: "model-router", pricingRef: "model-router" };
 const ACTUAL = { id: "gpt-4o", targetModel: "gpt-4o", pricingRef: "gpt-4o" };
@@ -99,4 +100,28 @@ test("text and router rates are USD units without rewriting legacy currency meta
   assert.equal(cost.amount, 2.007);
   assert.equal(cost.currency, "USD");
   assert.deepEqual({ router, access }, before);
+});
+
+test("Copilot bindings share the canonical model's catalog and card prices unless the mapping row sets its own", () => {
+  const definition = listPricingDefinitions().find(card => card.id === "gemini-4-carbon");
+  const metadata = { modelDescriptor: { provider: "github-copilot", definition }, backendRouteKey: "chat/completions" };
+  const selectedBinding = { channelId: "copilot-a", sourceModelId: "gemini-4-carbon" };
+  const model = { id: "carbon", targetModel: "gemini-4-carbon", pricingRef: "gemini-4-carbon", selectedBinding };
+  const access = { budgets: { enabled: false, defaultCurrency: "USD" } };
+  const record = (config, effective) => {
+    consumerIndex += 1;
+    return recordGovernanceUsage(config, { keyId: `copilot-pricing-${consumerIndex}`, apiKey: {} }, effective, USAGE,
+      Date.now(), "", metadata);
+  };
+  const config = { models: [{ id: "carbon", selectedBinding }], access };
+  const card = record(config, model);
+  assert.equal(card.costStatus, "priced");
+  assert.ok(Math.abs(card.amount - (1000 * 4 + 1000 * 20) / 1e6) < 1e-12);
+  assert.equal(card.source, "actual:pricing-library.gemini-4-carbon");
+  const catalog = record({ ...config, access: { ...access, pricingCatalog: { "gemini-4-carbon": { inputPer1mTokens: 1, outputPer1mTokens: 2 } } } }, model);
+  assert.ok(Math.abs(catalog.amount - 0.003) < 1e-12);
+  assert.equal(catalog.source, "actual:access.pricingCatalog.gemini-4-carbon");
+  const row = record(config, { ...model, pricing: { inputPer1mTokens: 10, outputPer1mTokens: 10 } });
+  assert.ok(Math.abs(row.amount - 0.02) < 1e-12);
+  assert.equal(row.source, "actual:channel.copilot-a");
 });

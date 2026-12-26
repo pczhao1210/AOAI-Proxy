@@ -43,6 +43,7 @@
     "status": "published",
     "inputPer1mTokens": 5,
     "cachedInputPer1mTokens": 0.5,
+    "cacheWritePer1mTokens": 6.25,
     "cacheWrite5mPer1mTokens": 6.25,
     "cacheWrite1hPer1mTokens": 10,
     "outputPer1mTokens": 25
@@ -64,6 +65,7 @@
     "The xhigh to max alias is a proxy compatibility mapping; xhigh is not an Anthropic-native effort level for Opus 4.6.",
     "Claude Opus 4.6 可在 Azure Foundry 中直接部署，但微软文档当前说明 model-router 还不支持 claude-opus-4-6。",
     "如果需要使用 4.6 系列，请直接部署 Claude 4.6，而不是通过 model-router 路由。",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

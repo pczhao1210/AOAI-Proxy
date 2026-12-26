@@ -65,11 +65,13 @@ test("legacy per-1K aliases and consistent dual units normalize to per-1M", () =
 });
 
 test("absence of token prices and non-token billing units never imply free token pricing", () => {
-  for (const entry of [undefined, null, {}, { currency: "USD" }, { channels: { audio: rates } },
+  for (const entry of [undefined, null, {}, { currency: "USD" },
     { billingUnit: "image", ...rates }, { billingUnit: "minute", ...rates },
     { billingUnit: "1M characters", ...rates }, { billingUnit: "tokens", ...rates }]) {
     assert.equal(compilePricingPolicy(entry), null);
   }
+  const audioOnly = compilePricingPolicy({ channels: { audio: { inputPer1mTokens: 2 } } });
+  assert.equal(calculateTokenCost(audioOnly, { prompt_tokens: 1, completion_tokens: 1 }).costStatus, "unknown");
   const result = calculateTokenCost(null, { prompt_tokens: 1, completion_tokens: 1 });
   assert.equal(result.costStatus, "unknown");
   assert.equal(result.estimatedCostAmount, null);
@@ -712,4 +714,47 @@ test("write-priced Messages usage cannot fabricate missing cache creation or a p
     usage, { backendProtocol: "messages" });
   assert.equal(legacy.costStatus, "priced");
   assert.equal(legacy.amount, zero.amount);
+});
+
+test("channel policies price route-default and reported token channels without fabricating detail", () => {
+  const image = compilePricingPolicy({ inputPer1mTokens: 5, cachedInputPer1mTokens: 1.25,
+    channels: { image: { inputPer1mTokens: 8, cachedInputPer1mTokens: 2, outputPer1mTokens: 30 } } });
+  const generated = calculateTokenCost(image, { input_tokens: 100, output_tokens: 4000, total_tokens: 4100,
+    input_tokens_details: { text_tokens: 40, image_tokens: 60 } }, { backendProtocol: "openai-image" });
+  assert.equal(generated.costStatus, "priced");
+  close(generated.amount, (40 * 5 + 60 * 8 + 4000 * 30) / 1e6);
+  assert.equal(generated.tier, null);
+  for (const [usage, reason] of [
+    [{ input_tokens: 100, output_tokens: 10, input_tokens_details: { text_tokens: 40, image_tokens: 70 } }, /input channel tokens/],
+    [{ input_tokens: 100, output_tokens: 10, input_tokens_details: { text_tokens: 40, image_tokens: 60, cached_tokens: 5 } }, /attributed/],
+    [{ input_tokens: 100 }, /missing output/],
+    [{ input_tokens: 100, output_tokens: 10, total_tokens: 99 }, /total/]
+  ]) {
+    const result = calculateTokenCost(image, usage, { backendProtocol: "openai-image" });
+    assert.equal(result.costStatus, "unknown");
+    assert.equal(result.estimatedCostAmount, null);
+    assert.match(result.reason, reason);
+  }
+  assert.match(calculateTokenCost(image, { input_tokens: 10, output_tokens: 10 }, { backendProtocol: "responses" }).reason,
+    /missing text output rate/);
+
+  const audio = compilePricingPolicy({ inputPer1mTokens: 2.5, outputPer1mTokens: 10,
+    channels: { audio: { inputPer1mTokens: 40, outputPer1mTokens: 80 } } });
+  const chat = calculateTokenCost(audio, { prompt_tokens: 120, completion_tokens: 70,
+    prompt_tokens_details: { audio_tokens: 100, cached_tokens: 0 }, completion_tokens_details: { audio_tokens: 50 } },
+  { backendProtocol: "chat/completions" });
+  assert.equal(chat.costStatus, "priced");
+  close(chat.amount, (20 * 2.5 + 100 * 40 + 20 * 10 + 50 * 80) / 1e6);
+  assert.equal(calculateTokenCost(audio, { prompt_tokens: 120, completion_tokens: 70,
+    prompt_tokens_details: { audio_tokens: 100 } }, { backendProtocol: "chat/completions", estimated: true }).costStatus, "partial");
+  assert.equal(calculateTokenCost(audio, { prompt_tokens: 120, completion_tokens: 70,
+    prompt_tokens_details: { cache_write_tokens: 10 } }, { backendProtocol: "chat/completions" }).costStatus, "unknown");
+  assert.match(calculateTokenCost(audio, { input_tokens: 10, output_tokens: 1 }, { backendProtocol: "messages" }).reason, /Messages/);
+});
+
+test("channel rates reject context tiers and per-channel cache writes", () => {
+  assert.throws(() => compilePricingPolicy({ ...tieredEntry, channels: { audio: { inputPer1mTokens: 1 } } }, "custom"), /custom\.channels/);
+  assert.throws(() => compilePricingPolicy({ channels: { audio: rates } }, "custom"), /custom\.channels\.audio/);
+  assert.throws(() => compilePricingPolicy({ channels: [] }, "custom"), /custom\.channels/);
+  assert.equal(compilePricingPolicy(rates).channels, undefined);
 });

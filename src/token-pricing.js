@@ -1,5 +1,7 @@
+import { normalizeTokenChannelUsage, priceTokenChannels, splitTokenChannels } from "./channel-pricing.js";
 import { getCacheWriteUsage } from "./usage.js";
 
+const TOKEN_CHANNELS = ["audio", "image"];
 const RATE_NAMES = [
   ["input", "prompt"],
   ["output", "completion"],
@@ -67,6 +69,25 @@ function bound(value, path) {
   return value;
 }
 
+// Audio/image channel rates price their own token counts; root rates remain the text channel.
+function compileChannels(entry, path, hasTiers) {
+  if (!Object.hasOwn(entry, "channels") || entry.channels == null) return null;
+  if (!isObject(entry.channels)) invalid(`${path}.channels`, "must be an object");
+  if (hasTiers) invalid(`${path}.channels`, "channel rates cannot be combined with context pricing tiers");
+  const channels = {};
+  for (const name of TOKEN_CHANNELS) {
+    if (!Object.hasOwn(entry.channels, name)) continue;
+    const row = entry.channels[name];
+    if (!isObject(row)) invalid(`${path}.channels.${name}`, "must be an object");
+    const rates = compileRates(row, `${path}.channels.${name}`);
+    for (const key of ["cacheWritePer1mTokens", "cacheWrite5mPer1mTokens", "cacheWrite1hPer1mTokens"]) {
+      if (rates[key] !== undefined) invalid(`${path}.channels.${name}`, "cache-write rates are not supported per channel");
+    }
+    channels[name] = rates;
+  }
+  return channels;
+}
+
 export function compilePricingPolicy(entry, path = "pricing") {
   if (entry == null) return null;
   if (!isObject(entry)) invalid(path, "token pricing must be an object");
@@ -82,8 +103,10 @@ export function compilePricingPolicy(entry, path = "pricing") {
   }
   const rates = compileRates(entry, path);
   const hasTiers = Object.hasOwn(entry, "tiers") || Object.hasOwn(entry, "tiering");
-  if (!hasTiers && !Object.keys(rates).length) return null;
+  const channels = compileChannels(entry, path, hasTiers);
+  if (!hasTiers && !Object.keys(rates).length && !channels) return null;
   const policy = { currency: "USD", billingUnit: "1M tokens", rates, tiering: null, tiers: [] };
+  if (channels) policy.channels = channels;
   if (!hasTiers) return freeze(policy);
   if (!isObject(entry.tiering)
     || entry.tiering.basis !== "inputTokensIncludingCache"
@@ -306,8 +329,37 @@ function markMissingCacheWrites(counters, errors, reportedWrites, usage) {
   }
 }
 
+function calculateChannelTokenCost(policy, usage, options, reportedWrites) {
+  const counters = normalizeTokenChannelUsage(usage);
+  const invalidWriteZero = !!reportedWrites.reason && reportedWrites.provided;
+  const cacheWrite = summarizeCacheWrite(reportedWrites, [], options.estimated, invalidWriteZero);
+  if (!isObject(usage)) return unknown(counters, "token usage unavailable", cacheWrite);
+  if (reportedWrites.protocol === "messages") return unknown(counters, "channel pricing does not support Messages usage", cacheWrite);
+  if (invalidWriteZero || reportedWrites.tokens > 0) {
+    return unknown(counters, reportedWrites.reason || "channel pricing has no cache-write rate", cacheWrite);
+  }
+  const { split, error } = splitTokenChannels(counters, reportedWrites.protocol, options);
+  if (error) return unknown(counters, error, cacheWrite);
+  const rateKeys = { input: "inputPer1mTokens", cachedInput: "cachedInputPer1mTokens", output: "outputPer1mTokens" };
+  const priced = priceTokenChannels(split, (channel, rate) => (
+    channel === "text" ? policy.rates : policy.channels[channel] || {}
+  )[rateKeys[rate]], options);
+  if (priced.error) return unknown(counters, priced.error, cacheWrite);
+  const costStatus = options.estimated ? "partial" : "priced";
+  return {
+    amount: priced.amount,
+    estimatedCostAmount: costStatus === "priced" ? priced.amount : null,
+    costStatus,
+    reason: options.estimated ? "token usage is estimated" : "",
+    tier: null,
+    counters,
+    cacheWrite
+  };
+}
+
 export function calculateTokenCost(policy, usage, options = {}) {
   const reportedWrites = getCacheWriteUsage(usage, options.backendProtocol);
+  if (policy?.channels) return calculateChannelTokenCost(policy, usage, options, reportedWrites);
   const { counters, errors, unavailable, writeTtlProvided } = normalizeUsage(usage, reportedWrites);
   const invalidWriteZero = !!(errors.cacheWriteTokens || errors.cacheWriteTtl);
   const unpricedWrites = summarizeCacheWrite(reportedWrites, [], options.estimated, invalidWriteZero);

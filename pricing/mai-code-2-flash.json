@@ -40,7 +40,6 @@
     "cachedInputPer1mTokens": 0.005,
     "outputPer1mTokens": 0.25
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {},
   "sources": {
     "capabilities": "https://ai.azure.com/catalog/models/mai-code-2-flash",
@@ -54,7 +53,7 @@
     "Azure-direct Foundry lists version 2026-11-17 in Preview with Chat and Responses; Microsoft's model card directs Foundry developers to Responses. Set the actual deployment name and endpoint on the Azure upstream. The same canonical ID also matches the separately GA Copilot offering; its supplied discovery maps all three text routes to Chat, not to the Foundry default.",
     "The Foundry catalog gives a 1000000-token context and 128000 output tokens but leaves maxInputTokens unset. The publisher separately gives 1050000 context, 922000 input and 128000 output for the model; those figures are not silently substituted for the Azure deployment.",
     "Foundry lists five model-wide effort levels but does not publish protocolProfiles.chat/completions.reasoning.default, protocolProfiles.responses.reasoning.default or a per-protocol restriction. Do not equate an omitted effort with the max used for evaluation.",
-    "Commercial Azure Global Standard consumption: MAI Models / MAI-Code-2-Flash Inp, Cd Inp and Opt glbl 1M Tokens, checked 2026-11-28. Government-region meters differ and no separate cache-write meter was found. Automatic pricing is disabled; these are not Copilot charges.",
+    "Commercial Azure Global Standard consumption: MAI Models / MAI-Code-2-Flash Inp, Cd Inp and Opt glbl 1M Tokens, checked 2026-11-28. Government-region meters differ and no separate cache-write meter was found. Rechecked 2026-12-26: automatic pricing uses these Global rates for this canonical ID on every channel, including GitHub Copilot, unless a mapping row sets its own price.",
     "GitHub independently lists the same three numeric launch rates for Copilot until 2027-05-17 and then USD 0.10 input, 0.01 cached input and 0.50 output per 1M tokens. That promotion is not evidence of an Azure tariff change."
   ]
 }

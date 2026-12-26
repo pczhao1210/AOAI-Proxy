@@ -28,7 +28,6 @@
     "inputPer1mTokens": 3,
     "outputPer1mTokens": 15
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {},
   "sources": {
     "limits": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure?pivots=azure-direct-others",
@@ -43,6 +42,6 @@
     "Azure Foundry's exact-model row lists version 1, text-only input, a 262K input ceiling and 8,192 output tokens; it requires registration. contextWindow remains unverified because no combined context window is published.",
     "The exact-model capability table lists Chat Completions only. The broader Grok deployment how-to mentions Responses, so native Responses support for this exact model remains a Microsoft-documentation conflict; this card declares only Chat Completions.",
     "Azure's exact model row does not independently label its lifecycle, so status remains unknown. The absence of a current xAI-direct price does not override the exact Azure Grok Models meters.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Grok Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained."
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Grok Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Rechecked 2026-12-26: automatic pricing uses these Global meters; Data Zone, Batch, provisioned or negotiated charges need an explicit pricing override."
   ]
 }

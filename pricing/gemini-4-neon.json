@@ -27,7 +27,6 @@
     "cachedInputPer1mTokens": 0.15,
     "outputPer1mTokens": 15
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": null,
   "sources": {
     "lifecycle": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
@@ -40,6 +39,6 @@
   "notes": [
     "The supplied Copilot discovery shows Chat as the upstream protocol. GitHub documents agentic coding and multistep tool use. The card does not copy Google's direct API modalities, hosted tools or thinking settings onto the Copilot surface.",
     "modelVersion, contextWindow, maxInputTokens and maxOutputTokens are not established for this deployment by the cited GitHub sources. protocolProfiles.chat/completions.reasoning.levels and protocolProfiles.chat/completions.reasoning.default are not established either; the Chat field is passthrough rather than a local allowlist.",
-    "GitHub publishes a single AI-credit token rate table for Neon, without Carbon's promotion or a separate cache-write price. Use an authorized Copilot mapping; these are not automatic direct-provider prices."
+    "GitHub publishes a single AI-credit token rate table for Neon, without Carbon's promotion or a separate cache-write price. Use an authorized Copilot mapping; automatic pricing uses this table for the canonical ID unless a mapping row sets its own price (rechecked 2026-12-26). It is not a Google API tariff."
   ]
 }

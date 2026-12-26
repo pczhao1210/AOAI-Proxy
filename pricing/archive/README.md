@@ -61,9 +61,9 @@ Fireworks evidence: [Foundry Fireworks model catalog](https://learn.microsoft.co
 These dates and statuses apply to the selected provider and offering, not all
 endpoints using a similar model name.
 
-`GLM-5` remains active because its card explicitly retains an
-administrator-approved PTU template with automatic token pricing disabled;
-its retired pay-per-token offering does not retire PTU. Anthropic still lists
+`GLM-5` was not archived on this date because its card then retained an
+administrator-approved PTU template with automatic token pricing disabled. It
+was archived later; see the 2026-12-26 additions. Anthropic still lists
 Opus 4.6/4.7/4.8 and Sonnet 4.6 as active in its
 [lifecycle table](https://platform.claude.com/docs/en/about-claude/model-deprecations).
 Old GPT/Codex cards, Azure-direct DeepSeek cards and other provider-specific
@@ -84,3 +84,21 @@ These cards were moved without changing their JSON.
 Sources: [GitHub Copilot announcement](https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december/),
 [OpenAI deprecations](https://developers.openai.com/api/docs/deprecations),
 and the [Azure retirement schedule](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirement-schedule).
+
+## 2026-12-26 additions
+
+The administrator chose to archive the two remaining PTU-only Fireworks
+templates rather than keep active cards without executable token pricing.
+Only the card `status` and the template-retention note changed. Prices remain
+historical `reference` data and `pricingCatalogEntry: null` still disables
+automatic text pricing; PTU charges are not invented from token meters.
+
+| Card | Exact offering and evidence |
+| --- | --- |
+| [glm-5.json](glm-5.json) | Foundry `FW-GLM-5`: pay-per-token deprecated, PTU-only. Card status `deprecated`. |
+| [minimax-m2.5.json](minimax-m2.5.json) | Foundry `FW-MiniMax-M2.5`: pay-per-token deprecated, PTU-only. Card status `deprecated`. |
+
+Existing bindings still resolve these definitions. Persisted `targetModel`
+values and administrator price overrides are not rewritten. Configure verified
+PTU charges with an explicit override if needed.
+Evidence: [Foundry Fireworks model catalog](https://learn.microsoft.com/azure/foundry/how-to/fireworks/enable-fireworks-models#available-catalog-models).

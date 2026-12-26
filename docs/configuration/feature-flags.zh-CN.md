@@ -91,7 +91,7 @@ JSON 中的所有有效布尔开关及被迁移的旧布尔别名只接受 `true
 - 当前已移除 Copilot 专用加密及密钥前提，`COPILOT_CREDENTIAL_KEY_VERSION` / `COPILOT_CREDENTIAL_KEYS` 不再被读取。新凭据以 `plaintext-v1` 格式保存，与普通配置中的机密同样不提供应用层静态加密；数据库管理员或能读取私有文件的账号可以读取 token。文件模式使用配置文件旁的 `.copilot-credentials` 私有目录；可用 `COPILOT_CREDENTIAL_DIRECTORY` 指定本机单写目录。多实例使用配置数据库及相同 schema、configKey；禁止用共享文件目录代替数据库。修改应用或存储后重启。统一加密暂不实施，[全局加密设计](../development/encryption-design.zh-CN.md)仅保留为参考，不在登录流程中生成临时密钥。
 - 旧加密凭据返回 `COPILOT_LEGACY_ENCRYPTION_UNSUPPORTED`，不尝试用旧环境密钥解密，也不自动删除。旧 active 凭据可用同一 GitHub 账号/身份重新授权，先保存新候选、再经配置保存和应用替换旧引用；旧 prepared 凭据须先解除配置引用并显式断开/丢弃，再重新授权。保留原备份，不要手工删除 sidecar 或改写凭据行。
 - 服务端只调用固定的 GitHub 设备授权、账号身份、token 交换和推理主机；不跟随重定向或身份返回的任意 URL。若组织需要专属端点或禁止使用上述客户端身份，**不要上线该连接**。模型清单必须提供 `supported_endpoints` 中的已识别路径。只有 ID、显示名或模型家族，没有协议证据时不开通推理。
-- 冷启动可继续使用已签发的绑定，无需联网重新勾选；未验证的手填绑定不能取得推理凭据。新增/切入须先刷新同一凭据的清单（15 分钟），不会自动切换承接渠道。401 令当前凭据版本失效，不重放已发送请求；403、429 不换账号。未给映射行显式定价时，Copilot 费用未知，不继承 Azure 卡价。
+- 冷启动可继续使用已签发的绑定，无需联网重新勾选；未验证的手填绑定不能取得推理凭据。新增/切入须先刷新同一凭据的清单（15 分钟），不会自动切换承接渠道。401 令当前凭据版本失效，不重放已发送请求；403、429 不换账号。计价先用生效绑定的 `pricing`（映射行自身价格，否则为公开模型覆盖），再依次使用 `access.pricingCatalog[canonicalModelId]` 和统一型号的模型卡价格，因此同一型号 ID 经 Copilot 或 Foundry 计价一致。
 - 同一修订涉及多个新凭据时，`apply.proxy` 在同一个凭据存储事务中激活它们；一项冲突不会只切换部分渠道。冷启动若无法读取凭据，只停用相应运行时模型，不改写保存配置；修复存储或完成旧凭据重新授权后显式应用/重载。渠道页区分推理凭据到期时间、后台续期能力及最早重试时间；供应商未给出的到期时间显示为未知。
 
 ### 管理、安全与 Caddy
@@ -200,7 +200,7 @@ Responses Speech 同时检查 `routing.routeProfiles.responses.enabled` 和物�
 
 WebRTC 所有权记录只在进程内保存，必须使用单实例或确保创建、sideband、hangup 落到同一实例。未知/其他 key 的 call ID 返回 404，不尝试其他上游。sideband 断开不释放调用租约；到期挂断未被 provider 确认时仍占用容量，所有者可重试 hangup。重启丢失记录，不承诺恢复活动媒体；停机只尽力挂断，强制退出可能留下 provider 会话。
 
-媒体 usage 按独立 response/item 去重，并按创建/观察时的价格快照计算已知费用，支持分通道及缓存 token、时长、字符单位。单价与预算数字使用 USD 单位；币种配置继续可编辑，但旧标签不影响数值相加，显示统一为 USD，不做汇率转换或历史回填。缺少计数/价格或会话未完整结束时，总费用为 `null`，状态为 `unknown/partial`，保留已知 USD 小计。OpenAI 官方价格不自动用于 Azure；显式覆盖需声明 `billingUnit`，见[媒体计价](../../pricing/README.md#media-usage-pricing)。
+媒体 usage 按独立 response/item 去重，并按创建/观察时的价格快照计算已知费用，支持分通道及缓存 token、时长、字符单位。单价与预算数字使用 USD 单位；币种配置继续可编辑，但旧标签不影响数值相加，显示统一为 USD，不做汇率转换或历史回填。缺少计数/价格或会话未完整结束时，总费用为 `null`，状态为 `unknown/partial`，保留已知 USD 小计。无显式覆盖时，来源为 Azure（`azure-retail-prices-api`/`azure-official`）且已发布、带 `billingUnit` 的模型卡价格，只自动用于由 Azure 承载的请求（`*.azure.com`/`*.microsoft.com` 主机、`hostingMode: "azure"` 或 `azure*` 上游 provider）；OpenAI 官方价格只用于非 Azure 的 OpenAI 上游。未上报通道明细时，剩余 token 只归入路由的原生通道（语音合成输出为音频，转写输入为音频，图片输出为图片），无法确定归属时保持未知。显式覆盖需声明 `billingUnit`，见[媒体计价](../../pricing/README.md#media-usage-pricing)。
 
 结算在 HTTP 完成、WS 清理或 WebRTC call 结束时执行，并使用现有 runtime store 队列；数据库模式保存白名单摘要和已知金额，文件模式不承诺持久化账本。活动会话崩溃可能丢失尚未结算的观察，不能保证 provider 账单完全一致或跨进程恰好一次。数据库媒体摘要/未知计数受明细保留期约束，历史已知金额仍保存在 rollup；管理端金额为已知估算小计。
 
@@ -301,7 +301,7 @@ save/reload 返回 `409 RUNTIME_STORE_RESTART_REQUIRED`。应先排空，或停�
 和模型卡 `pricing` 可声明 `tiering.method: "whole-request"`，
 按包含缓存的输入总量选择 `[promptTokensAtLeast, promptTokensBelow)` 区间，整次请求
 采用该档费率。JSON 和 SSE 均使用上游 usage；不根据输出 delta 推测输入长度。
-卡中的 `pricingCatalogEntry: null` 仍然禁用自动计费，仅有 `short/long` 标签不能选档。
+卡中的 `pricingCatalogEntry: null` 仍然禁用自动计费，仅有 `short/long` 标签不能选档。活动卡只在确实无可用费率时保留 `null`（价格不可用或未验证、megapixel 等无法计量的单位、已归档的 PTU-only 卡）；`channels.audio`/`channels.image` 分通道费率会在文本路径按通道计价。Claude 卡的 `cacheWritePer1mTokens` 为 Anthropic 默认 5 分钟写入价，用于没有 TTL 明细的缓存写入。
 活动卡默认省略重复的 `pricingCatalogEntry`；只有明确覆盖 `pricing` 时才保留非空值。
 旧版完整卡与每千 token 价格仍可读取；新卡使用每百万 token 单一写法。
 详见[分档 schema、缓存和未知费用](../../pricing/README.md#whole-request-text-pricing)。

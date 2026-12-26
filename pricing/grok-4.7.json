@@ -31,7 +31,7 @@
     "currency": "USD",
     "billingUnit": "1M tokens",
     "sourceType": "azure-retail-prices-api",
-    "status": "reference",
+    "status": "published",
     "tiering": {
       "basis": "inputTokensIncludingCache",
       "method": "whole-request"
@@ -55,7 +55,6 @@
       }
     ]
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {},
   "sources": {
     "capabilities": "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-grok",
@@ -70,7 +69,7 @@
   "notes": [
     "Microsoft Foundry lists Grok 4.7 as GA/version 1 with native Chat Completions and Responses, text-and-image input, and text output. The 500K input and 500K output ceilings share a combined 500K context budget.",
     "The protocolProfiles parameter paths describe Chat and Responses wire fields for conversion only. protocolProfiles.chat/completions.reasoning.levels, protocolProfiles.chat/completions.reasoning.default, protocolProfiles.responses.reasoning.levels and protocolProfiles.responses.reasoning.default are unverified for Azure; xAI settings and its encrypted reasoning field are not asserted as Azure wire guarantees.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Grok Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained.",
-    "Azure Retail confirms the exact model's short/long meter rates, but the numeric tier boundary and whole-request selection method remain unverified for Azure. pricing.tiering and the retained 200K bounds are xAI-direct reference policy, not a verified Azure billing invariant; pricingCatalogEntry=null remains an explicit opt-out."
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Grok Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Rechecked 2026-12-26: automatic pricing uses these Global meters; Data Zone, Batch, provisioned or negotiated charges need an explicit pricing override.",
+    "Azure Retail publishes the exact short and long-context meters but no numeric boundary. At administrator direction the executable tiers use xAI's whole-request 200K boundary on input including cache; GitHub Copilot's Grok tables (default <=200K, long context >200K) corroborate it. The boundary remains reference policy, not a published Azure billing invariant."
   ]
 }

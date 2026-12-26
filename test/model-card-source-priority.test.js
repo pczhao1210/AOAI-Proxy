@@ -10,6 +10,8 @@ import { buildModelFromPricingTemplate, buildUpstreamFromPricingTemplate, upsert
 import { resolveRealtimeBinding } from "../src/proxy/realtime-policy.js";
 import { resolveMediaPricing } from "../src/proxy/media-accounting.js";
 import { validateModelCard } from "../scripts/model-cards.js";
+import { compileDefinitionPricing } from "../src/pricing-policy.js";
+import { calculateTokenCost } from "../src/token-pricing.js";
 
 const retailUrl = "https://prices.azure.com/api/retail/prices";
 const gptSourceUpgrades = [
@@ -26,7 +28,7 @@ async function rawCard(file) {
   return JSON.parse(await fs.readFile(new URL(`../pricing/${file}.json`, import.meta.url), "utf8"));
 }
 
-test("Gemini and MAI Copilot discoveries bind exact Catalog IDs without inheriting Azure routes or prices", async () => {
+test("Gemini and MAI Copilot discoveries bind exact Catalog IDs and share canonical prices without inheriting Azure routes", async () => {
   const chat = "chat/completions";
   const threeLevels = ["low", "medium", "high"];
   const maiLevels = [...threeLevels, "xhigh", "max"];
@@ -34,7 +36,7 @@ test("Gemini and MAI Copilot discoveries bind exact Catalog IDs without inheriti
   const geminiTools = [...visionTools, "parallel-tool-calling", "streaming"];
   const toolUse = ["code-optimized", "function-calling"];
   const cases = [
-    ["gemini-4-carbon", [2, 0.1, 10], threeLevels, geminiTools],
+    ["gemini-4-carbon", [4, 0.2, 20], threeLevels, geminiTools],
     ["gemini-4-hydrogen", [1.5, 0.075, 7.5], undefined, toolUse],
     ["gemini-4-neon", [3, 0.15, 15], undefined, toolUse],
     ["mai-code-2", [0.5, 0.025, 2.5], maiLevels, [...visionTools, "structured-outputs"]],
@@ -66,7 +68,7 @@ test("Gemini and MAI Copilot discoveries bind exact Catalog IDs without inheriti
     assert.equal(profile.default, "", id);
     assert.deepEqual([raw.pricing.inputPer1mTokens, raw.pricing.cachedInputPer1mTokens, raw.pricing.outputPer1mTokens], rates, id);
     assert.equal(descriptor.model.pricing, undefined, id);
-    assert.equal(descriptor.definition.pricingCatalogEntry, null, id);
+    assert.equal(Object.hasOwn(raw, "pricingCatalogEntry"), false, id);
     if (id !== "mai-code-2-flash") {
       assert.equal(raw.pricing.sourceType, "github-copilot-official", id);
       assert.equal(new URL(raw.sources.pricing).hostname, "docs.github.com", id);
@@ -103,7 +105,7 @@ test("MAI Code 2 Flash's Foundry template keeps its own limits, reasoning profil
   assert.equal(raw.sources.pricing, retailUrl);
 });
 
-test("Azure source priority records exact direct and Fireworks Global rates without enabling opt-outs", async () => {
+test("Azure source priority records exact direct and Fireworks Global rates as automatic pricing", async () => {
   const expected = [
     ["archive/kimi-k2.5", [0.6, 0.1, 3]],
     ["kimi-k2.6", [0.95, 0.16, 4]],
@@ -121,7 +123,7 @@ test("Azure source priority records exact direct and Fireworks Global rates with
     assert.equal(card.sources.pricing, retailUrl, file);
     assert.deepEqual([card.pricing.inputPer1mTokens, card.pricing.cachedInputPer1mTokens, card.pricing.outputPer1mTokens],
       rates, file);
-    assert.equal(card.pricingCatalogEntry, null, file);
+    assert.equal(Object.hasOwn(card, "pricingCatalogEntry"), file.startsWith("archive/"), file);
     assert.deepEqual(validateModelCard(card).errors, [], file);
   }
 });
@@ -142,21 +144,21 @@ test("GPT cards prefer verified Azure prices and import them as automatic pricin
   }
 });
 
-test("Grok uses Azure meter rates but does not promote xAI tier boundaries to verified Azure policy", async () => {
+test("Grok prices Azure meters with the administrator-selected xAI 200K boundary", async () => {
   for (const file of ["grok-4.3", "grok-4.6", "grok-4.7"]) {
     const card = await rawCard(file);
     assert.equal(card.pricing.sourceType, "azure-retail-prices-api", file);
-    assert.equal(card.pricing.status, "reference", file);
+    assert.equal(card.pricing.status, "published", file);
     assert.equal(card.sources.pricing, retailUrl, file);
     assert.match(card.sources.tiering, /^https:\/\/docs\.x\.ai\//, file);
-    assert.equal(card.pricingCatalogEntry, null, file);
+    assert.equal(Object.hasOwn(card, "pricingCatalogEntry"), false, file);
     assert.deepEqual(card.pricing.tiers.map(tier => [tier.id, tier.promptTokensBelow ?? null, tier.promptTokensAtLeast ?? null]),
       [["short <200K", 200000, null], ["long >=200K", null, 200000]], file);
-    assert.match(card.notes.join(" "), /boundary.*unverified|unverified.*boundary/i, file);
+    assert.match(card.notes.join(" "), /administrator direction.*200K boundary.*not a published Azure billing invariant/, file);
   }
 });
 
-test("Azure image prices preserve separate media channels, missing text output and disabled token billing", async () => {
+test("Azure image prices preserve separate media channels and missing text output as automatic pricing", async () => {
   for (const [file, text, image, output, cachedText, cachedImage] of [
     ["gpt-image-2.5-flare", 5, 8, 30, 1.25, 2],
     ["gpt-image-2.5-sunburst", 5, 8, 30, 1.25, 2],
@@ -179,7 +181,7 @@ test("Azure image prices preserve separate media channels, missing text output a
       outputPer1mTokens: output
     }, file);
     assert.equal(Object.hasOwn(card.pricing, "outputPer1mTokens"), false, file);
-    assert.equal(card.pricingCatalogEntry, null, file);
+    assert.equal(Object.hasOwn(card, "pricingCatalogEntry"), false, file);
     if (file.startsWith("mai-image-2.7")) {
       assert.deepEqual([card.contextWindow, card.maxOutputTokens], [32000, 4096], file);
       assert.equal(Object.hasOwn(card, "maxInputTokens"), false, file);
@@ -197,26 +199,32 @@ test("Azure image prices preserve separate media channels, missing text output a
   }
 });
 
-test("MAI Image 2.7 Azure media prices require an explicit override", () => {
+test("Azure media card prices apply only to Azure-served requests and yield to explicit overrides", () => {
   const definitions = listPricingDefinitions();
-  for (const id of ["mai-image-2.7", "mai-image-2.7-flash"]) {
+  for (const id of ["mai-image-2.7", "mai-image-2.7-flash", "gpt-4o-mini-tts"]) {
     const definition = definitions.find(card => card.id === id);
     const model = { id, pricingRef: id, hostingMode: "azure" };
     const upstream = { provider: "azure-openai" };
     const target = "https://example.services.ai.azure.com/mai/v1/images/generations";
-    assert.equal(resolveMediaPricing({}, model, upstream, { definition }, target), null, id);
+    const cardPricing = { ...definition.pricing, source: `pricing-library.${id}` };
+    assert.deepEqual(resolveMediaPricing({}, model, upstream, { definition }, target), cardPricing, id);
+    assert.deepEqual(resolveMediaPricing({}, { id, pricingRef: id }, upstream, { definition }, "https://gateway.example/v1/audio"), cardPricing, id);
+    assert.equal(resolveMediaPricing({}, { id, pricingRef: id }, { provider: "openai" }, { definition },
+      "https://api.openai.com/v1/audio/speech"), null, id);
+    assert.equal(resolveMediaPricing({}, model, upstream, { definition: { ...definition, pricing: { ...definition.pricing, status: "reference" } } },
+      target), null, id);
     assert.deepEqual(resolveMediaPricing({}, { ...model, pricing: definition.pricing }, upstream, { definition }, target),
       { ...definition.pricing, source: "model.pricing" }, id);
   }
 });
 
-test("verified Azure audio and realtime prices do not enable scalar token billing", async () => {
+test("verified Azure audio and realtime prices are automatic channel pricing", async () => {
   for (const file of azureMedia) {
     const card = await rawCard(file);
     assert.equal(card.pricing.sourceType, "azure-retail-prices-api", file);
     assert.equal(card.pricing.status, "published", file);
     assert.equal(card.sources.pricing, retailUrl, file);
-    assert.equal(card.pricingCatalogEntry, null, file);
+    assert.equal(Object.hasOwn(card, "pricingCatalogEntry"), false, file);
     assert.doesNotMatch(card.notes.join(" "), /renders.*(?:no numeric|\$-)|rates.*remain references/i, file);
   }
 });
@@ -237,7 +245,7 @@ test("Realtime cards default to exact Azure deployment facts and documented WebS
     assert.equal(raw.status, status, id);
     assert.deepEqual([raw.contextWindow, raw.maxInputTokens, raw.maxOutputTokens], [128000, 32000, 4096], id);
     assert.equal(raw.pricing.sourceType, "azure-retail-prices-api", id);
-    assert.equal(raw.pricingCatalogEntry, null, id);
+    assert.equal(Object.hasOwn(raw, "pricingCatalogEntry"), false, id);
     if (duration != null) {
       assert.equal(raw.pricing.realtimeAudioDurationPerMinute, duration, id);
       assert.equal(Object.hasOwn(raw.pricing, "realtimeAudioDurationPerSecond"), false, id);
@@ -274,6 +282,8 @@ test("Azure-default Realtime prices remain host-isolated while explicit OpenAI p
     const descriptor = { definition };
     const upstream = { provider: "openai" };
     assert.equal(resolveMediaPricing({}, model, upstream, descriptor, "https://api.openai.com/v1/realtime"), null, id);
+    assert.deepEqual(resolveMediaPricing({}, model, { provider: "azure-openai" }, descriptor, "wss://example.openai.azure.com/openai/v1/realtime"),
+      { ...definition.pricing, source: `pricing-library.${id}` }, id);
     const pricing = { currency: "USD", billingUnit: definition.pricing.billingUnit,
       ...(id === "gpt-realtime-2" ? { channels: { audio: { inputPer1mTokens: 32 } } }
         : { realtimeAudioDurationPerMinute: id === "gpt-realtime-whisper" ? 0.017 : 0.034 }) };
@@ -293,5 +303,16 @@ test("Claude price evidence follows Azure CCU delegation without relabeling the 
     assert.equal(card.sources.azureBilling,
       "https://learn.microsoft.com/en-us/azure/foundry/foundry-models/concepts/claude-models-billing", card.id);
     assert.match(card.notes.join(" "), /CCU.*Anthropic|Anthropic.*CCU/, card.id);
+    for (const row of card.pricing.tiers || [card.pricing]) {
+      assert.equal(row.cacheWritePer1mTokens, row.cacheWrite5mPer1mTokens, card.id);
+    }
   }
+  const opus = compileDefinitionPricing(cards.find(card => card.id === "claude-opus-5")).pricing;
+  const chat = calculateTokenCost(opus, { prompt_tokens: 1000, completion_tokens: 100,
+    prompt_tokens_details: { cached_tokens: 200, cache_write_tokens: 300 } }, { backendProtocol: "chat/completions" });
+  assert.equal(chat.costStatus, "priced");
+  assert.ok(Math.abs(chat.amount - (500 * 5 + 200 * 0.5 + 300 * 6.25 + 100 * 25) / 1e6) < 1e-12);
+  const hour = calculateTokenCost(opus, { input_tokens: 10, output_tokens: 1, cache_creation_input_tokens: 100,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 100 } }, { backendProtocol: "messages" });
+  assert.ok(Math.abs(hour.amount - (10 * 5 + 100 * 10 + 25) / 1e6) < 1e-12);
 });

@@ -80,7 +80,8 @@ export async function proxyMediaRequest({ config, routeKey, req, reply, nativeSp
     }
     backendRouteKey = plan.backendRouteKey;
     Object.assign(requestContext, inferenceBinding(config, model, descriptor, plan.deployment, clientRouteKey, backendRouteKey));
-    usageTracker = createMediaUsageTracker({ pricing: resolveMediaPricing(config, model, upstream, descriptor, plan.targetUrl) });
+    usageTracker = createMediaUsageTracker({ pricing: resolveMediaPricing(config, model, upstream, descriptor, plan.targetUrl),
+      route: plan.backendRouteKey || routeKey });
     let nextBody = { ...(responsesAdapter ? {} : model.defaultParams), ...body, model: model.targetModel || model.id };
     if (responsesAdapter) {
       const clientIssue = applyConfiguredRequestPolicy(nextBody, { config, routeKey: clientRouteKey, model, upstream });

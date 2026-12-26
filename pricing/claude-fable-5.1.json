@@ -40,6 +40,7 @@
     "status": "published",
     "inputPer1mTokens": 10,
     "cachedInputPer1mTokens": 0.25,
+    "cacheWritePer1mTokens": 12.5,
     "cacheWrite5mPer1mTokens": 12.5,
     "cacheWrite1hPer1mTokens": 20,
     "outputPer1mTokens": 50
@@ -56,6 +57,7 @@
     "Cache reads and TTL-specific cache writes are separate input categories; the published write rates previously recorded in this note are now executable pricing fields.",
     "Microsoft Foundry offers Claude Fable 5.1 in preview, hosted on Anthropic infrastructure through the Messages API. status describes this Foundry offering, not a universal lifecycle across providers.",
     "maxInputTokens has not been independently verified for this deployment; no input ceiling is inferred from contextWindow minus maxOutputTokens.",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

@@ -290,7 +290,7 @@ test("Azure-direct DeepSeek replaces only its own Fireworks offering", () => {
   assert.equal(direct.provider, "fireworks-ai");
   assert.equal(direct.proxyTemplate.targetModel, "FW-DeepSeek-V4.1-Flash");
   assert.equal(direct.pricing.status, "published");
-  assert.equal(getModelCardPricing(direct), null);
+  assert.deepEqual(getModelCardPricing(direct), direct.pricing);
   assert.equal(new URL(direct.sources.capabilities).hostname, "learn.microsoft.com");
   assert.equal(new URL(direct.sources.pricing).hostname, "prices.azure.com");
   assert.equal(direct.pricing.inputPer1mTokens, 0.375);
@@ -426,10 +426,13 @@ test("Fireworks fallback cards preserve explicit deployment targets and price pr
   }
 });
 
-test("Foundry Fireworks cards align deployment targets and disable historical token rates for PTU-only offerings", () => {
-  const definitions = listPricingDefinitions();
+test("PTU-only Foundry Fireworks cards are archived as deprecated without historical token rates", () => {
+  const active = new Set(listPricingDefinitions().map(card => card.id));
+  const definitions = listArchivedPricingDefinitions();
   for (const [id, target] of [["GLM-5", "FW-GLM-5"], ["MiniMax-M2.5", "FW-MiniMax-M2.5"]]) {
     const card = definitions.find(card => card.id === id);
+    assert.equal(active.has(id), false, id);
+    assert.equal(card.status, "deprecated", id);
     assert.equal(card.provider, "fireworks-ai", id);
     assert.deepEqual(card.hostingModes, ["azure"], id);
     assert.equal(card.defaultHostingMode, "azure", id);
@@ -483,12 +486,12 @@ test("DeepSeek V4.1 Flash selects the exact Fireworks Foundry deployment, not an
   assert.equal(card.provider, "fireworks-ai");
   assert.equal(card.proxyTemplate.targetModel, "FW-DeepSeek-V4.1-Flash");
   assert.equal(card.pricing.status, "published");
-  assert.equal(getModelCardPricing(card), null);
+  assert.deepEqual(getModelCardPricing(card), card.pricing);
   assert.deepEqual([card.contextWindow, card.maxInputTokens, card.maxOutputTokens], [1000000, null, null]);
   assert.match(card.notes.join(" "), /Azure-direct catalog does not list/);
 });
 
-test("Foundry GLM-5.3 and Flash use exact Azure Global meters while preserving pricing opt-outs", () => {
+test("Foundry GLM-5.3 and Flash use exact Azure Global meters as automatic pricing", () => {
   const cards = listPricingDefinitions();
   const glm = cards.find(card => card.id === "glm-5.3");
   assert.equal(glm.provider, "fireworks-ai");
@@ -505,7 +508,7 @@ test("Foundry GLM-5.3 and Flash use exact Azure Global meters while preserving p
   const flash = cards.find(card => card.id === "glm-5.3-flash");
   assert.equal(flash.contextWindow, 1000000);
   assert.equal(flash.pricing.status, "published");
-  assert.equal(flash.pricingCatalogEntry, null);
+  assert.deepEqual(flash.pricingCatalogEntry, flash.pricing);
   assert.deepEqual([flash.pricing.inputPer1mTokens, flash.pricing.cachedInputPer1mTokens, flash.pricing.outputPer1mTokens],
     [0.188, 0.038, 0.625]);
 });
@@ -587,7 +590,7 @@ test("Azure-hosted FLUX cards preserve Preview and separate verified rates from 
   }
 });
 
-test("Grok 4 uses its Azure Chat-only listing and does not inherit an xAI price", () => {
+test("Grok 4 uses its Azure Chat-only listing and prices only its Azure meters", () => {
   const card = listPricingDefinitions().find(card => card.id === "grok-4");
   assert.equal(card.provider, "azure-openai");
   assert.equal(card.modelVersion, "1");
@@ -596,7 +599,7 @@ test("Grok 4 uses its Azure Chat-only listing and does not inherit an xAI price"
   assert.deepEqual(card.interfaces, ["chat/completions"]);
   assert.equal(card.defaultInterface, "chat/completions");
   assert.equal(card.pricing.status, "published");
-  assert.equal(getModelCardPricing(card), null);
+  assert.deepEqual(getModelCardPricing(card), card.pricing);
   assert.match(card.notes.join(" "), /requires registration/);
   assert.match(card.notes.join(" "), /Responses.*conflict/);
 });
@@ -672,8 +675,8 @@ test("reviewed Azure limits and provider-specific effort metadata remain complet
   for (const id of ["grok-4.3", "grok-4.6", "grok-4.7"]) {
     const card = byId.get(id);
     assert.equal(card.provider, "azure-openai", id);
-    assert.equal(card.pricing.status, "reference", id);
-    assert.equal(card.pricingCatalogEntry, null, id);
+    assert.equal(card.pricing.status, "published", id);
+    assert.deepEqual(card.pricingCatalogEntry, card.pricing, id);
     const chatReasoning = card.protocolProfiles["chat/completions"].reasoning;
     assert.equal(chatReasoning.parameter, "reasoning_effort", id);
     assert.equal(chatReasoning.validation, "passthrough", id);
@@ -927,7 +930,7 @@ test("new image model cards preserve deployment identities and native request pa
     assert.equal(definition.status, status);
     assert.equal(definition.pricing.status, "published");
     assert.equal(definition.pricing.sourceType, "azure-retail-prices-api");
-    assert.equal(definition.pricingCatalogEntry, null);
+    assert.deepEqual(definition.pricingCatalogEntry, definition.pricing);
     assert.deepEqual(definition.capabilities, ["vision", "image-generation", "image-editing"]);
     const body = {
       model: targetModel,
@@ -1274,7 +1277,7 @@ test("reviewed GPT and Grok policies retain their explicit boundaries without co
   }
 });
 
-test("Grok 4.7 preserves Azure protocols and meter rates while disabling unverified tier policy", () => {
+test("Grok 4.7 preserves Azure protocols and prices meters with the administrator-selected tier boundary", () => {
   const card = listPricingDefinitions().find(definition => definition.id === "grok-4.7");
   assert.ok(card);
   assert.equal(card.provider, "azure-openai");
@@ -1282,9 +1285,8 @@ test("Grok 4.7 preserves Azure protocols and meter rates while disabling unverif
   assert.deepEqual(card.interfaces, ["chat/completions", "responses"]);
   assert.deepEqual([card.contextWindow, card.maxInputTokens, card.maxOutputTokens], [500000, 500000, 500000]);
   assert.equal(card.pricing.sourceType, "azure-retail-prices-api");
-  assert.equal(card.pricing.status, "reference");
-  assert.equal(card.pricingCatalogEntry, null);
-  assert.equal(getModelCardPricing(card), null);
+  assert.equal(card.pricing.status, "published");
+  assert.deepEqual(getModelCardPricing(card), card.pricing);
   assert.deepEqual(card.pricing.tiers.map(tier => [
     tier.inputPer1mTokens, tier.cachedInputPer1mTokens, tier.outputPer1mTokens
   ]), [[2, 0.5, 6], [4, 1, 12]]);
@@ -1298,7 +1300,7 @@ test("Grok 4.7 preserves Azure protocols and meter rates while disabling unverif
     assert.equal(plan.targetUrl, `https://example.openai.azure.com/openai/v1/${protocol}`);
   }
   assert.equal(buildModelFromPricingTemplate(card, "azure").pricingRef, card.id);
-  assert.match(card.notes.join(" "), /boundary.*unverified/);
+  assert.match(card.notes.join(" "), /no numeric boundary.*administrator direction/);
 });
 
 test("Haiku 5.5 preserves native hosting, thinking controls and cache-inclusive 100K price boundaries", () => {

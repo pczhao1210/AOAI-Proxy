@@ -41,7 +41,6 @@
       }
     }
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "targetModel": "MAI-Image-2.7",
     "routes": {
@@ -65,6 +64,6 @@
     "Microsoft's model card lists a maximum of 4194304 output pixels, equivalent to 2048x2048; either dimension can exceed 2048 within that area. The edits API accepts up to five JPEG or PNG reference images.",
     "Microsoft's MAI API guide documents auto_aspect_ratio and web_grounding for the 2.6 models, not this 2.7 deployment. The proxy does not locally reject native parameters on that basis.",
     "Azure Retail Prices API MAI Models Global consumption meters checked 2026-11-18 separately publish text input, image input and image output per 1M tokens, effective 2026-11-01. Cache and text-output prices are not published in these meters.",
-    "Scalar text pricing and automatic Azure media price fallback are disabled. The media rates are references unless an administrator supplies a media pricing override and sufficient usage is reported."
+    "Automatic pricing applies the published rates per reported usage channel; unreported input or output detail defaults to the route's text-input and image-output channel, and usage requiring an unpublished rate remains unknown."
   ]
 }

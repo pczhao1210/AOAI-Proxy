@@ -41,6 +41,7 @@
     "status": "published",
     "inputPer1mTokens": 4,
     "cachedInputPer1mTokens": 0.2,
+    "cacheWritePer1mTokens": 5,
     "cacheWrite5mPer1mTokens": 5,
     "cacheWrite1hPer1mTokens": 8,
     "outputPer1mTokens": 20
@@ -59,6 +60,7 @@
     "Cache reads and TTL-specific cache writes are separate input categories; the published write rates previously recorded in this note are now executable pricing fields.",
     "Foundry bills via Claude Consumption Units at standard Anthropic per-model rates before any discounts. US Data Zone inference adds a 1.1x multiplier not represented by this base price.",
     "maxInputTokens remains independently unverified for this exact deployment/endpoint. No token ceiling is inferred from a sibling model, billing unit, or subtraction of other limits.",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

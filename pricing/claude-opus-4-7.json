@@ -40,6 +40,7 @@
     "status": "published",
     "inputPer1mTokens": 5,
     "cachedInputPer1mTokens": 0.5,
+    "cacheWritePer1mTokens": 6.25,
     "cacheWrite5mPer1mTokens": 6.25,
     "cacheWrite1hPer1mTokens": 10,
     "outputPer1mTokens": 25
@@ -61,6 +62,7 @@
     "Claude Opus 4.7 于 2026-04-16 发布，定价与 Opus 4.6 相同（$5/$25 per 1M tokens）。",
     "Claude Opus 4.7 采用新版 tokenizer，对相同文本（尤其是代码或结构化数据）的 token 计数可能比 4.6 高出最多 35%。",
     "Claude 在 model-router 中仍需先单独部署到 Foundry 资源。",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

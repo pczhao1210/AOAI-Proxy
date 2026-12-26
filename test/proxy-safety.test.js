@@ -455,8 +455,8 @@ test("pricing protocol metadata distinguishes GPT, Claude, DeepSeek, and Grok in
   const grok43 = getPricingDefinition("grok-4.3");
   assert.deepEqual(grok43?.interfaces, ["chat/completions"]);
   assert.equal(grok43?.provider, "azure-openai");
-  assert.equal(grok43?.pricing?.status, "reference");
-  assert.equal(grok43?.pricingCatalogEntry, null);
+  assert.equal(grok43?.pricing?.status, "published");
+  assert.deepEqual(grok43?.pricingCatalogEntry, grok43?.pricing);
   assert.equal(grok43?.pricing?.tiers?.[1]?.promptTokensAtLeast, 200000);
   assert.equal(grok43?.pricing?.tiers?.[1]?.inputPer1mTokens, 2.5);
 
@@ -464,8 +464,8 @@ test("pricing protocol metadata distinguishes GPT, Claude, DeepSeek, and Grok in
   assert.deepEqual(grok46?.interfaces, ["chat/completions"]);
   assert.deepEqual(grok46?.inputModalities, ["text", "image"]);
   assert.equal(grok46?.provider, "azure-openai");
-  assert.equal(grok46?.pricing?.status, "reference");
-  assert.equal(grok46?.pricingCatalogEntry, null);
+  assert.equal(grok46?.pricing?.status, "published");
+  assert.deepEqual(grok46?.pricingCatalogEntry, grok46?.pricing);
   assert.equal(grok46?.pricing?.tiers?.[1]?.promptTokensAtLeast, 200000);
   assert.equal(grok46?.pricing?.tiers?.[1]?.inputPer1mTokens, 4);
 });

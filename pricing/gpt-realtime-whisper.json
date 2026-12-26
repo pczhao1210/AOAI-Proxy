@@ -23,7 +23,6 @@
     "deploymentType": "global-standard",
     "realtimeAudioDurationPerMinute": 0.017
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "routes": {
       "realtime/transcription_sessions": "realtime/transcription_sessions"
@@ -41,9 +40,9 @@
   },
   "notes": [
     "Administrator approved Azure-default selection on 2026-11-06. The exact Foundry catalog identifies version 2026-05-07 and a 128K context; Microsoft's deployment table separately publishes 32K input and 4,096 output. These independent ceilings are not copied from the OpenAI direct endpoint or added together.",
-    "The provider and hosting metadata select Azure for new imports. Existing upstream URLs, authentication and route overrides are not rewritten; the Realtime transport gates and pricingCatalogEntry=null opt-out remain unchanged. OpenAI-direct usage no longer inherits an automatic price fallback from this Azure card; retain independently sourced explicit model.pricing or access.pricingCatalog entries for that host.",
+    "The provider and hosting metadata select Azure for new imports. Existing upstream URLs, authentication and route overrides are not rewritten; the Realtime transport gates remain unchanged and Azure-hosted usage is priced automatically from this card. OpenAI-direct usage no longer inherits an automatic price fallback from this Azure card; retain independently sourced explicit model.pricing or access.pricingCatalog entries for that host.",
     "The Azure catalog's 2026-05-07 version differs from the Learn deployment table's 2026-05-06 label; the exact selected catalog version is retained. Azure bills the duration meter per hour, converted exactly to the existing per-minute field without a rounded per-second duplicate.",
     "Azure transcription uses /openai/v1/realtime?intent=transcription; the selected model is supplied in the transcription session configuration.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure OpenAI Media', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained."
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure OpenAI Media', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Rechecked 2026-12-26: automatic pricing uses these Global meters; Data Zone, Batch, provisioned or negotiated charges need an explicit pricing override."
   ]
 }

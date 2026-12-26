@@ -31,7 +31,6 @@
     "cachedInputPer1mTokens": 0.025,
     "outputPer1mTokens": 2.5
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": null,
   "sources": {
     "lifecycle": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
@@ -46,6 +45,6 @@
     "This is the GitHub Copilot offering in GitHub's Azure tenant, not a customer-deployable Foundry SKU. Microsoft's model card identifies Flash, not the flagship, for Foundry deployment. GitHub describes MAI models as rolling checkpoints; modelVersion is not a pinned release date.",
     "Microsoft publishes separate context, input and output limits; the cited 2026-11-18 Copilot /models observation corroborates them and reports structured output and effort choices. The supplied channel recognizes Chat as the native target. Another client's discovery is not authorization for a Responses route here.",
     "protocolProfiles.chat/completions.reasoning.default is not published for an omitted request parameter. The five effort levels are descriptive; a benchmark run at max is not a default.",
-    "The Copilot promotion ends 2027-05-17; the announced subsequent USD rates per 1M tokens are 1 input, 0.05 cached input and 5 output. GitHub does not list a cache-write price. No generic template or automatic cross-channel pricing is enabled."
+    "The Copilot promotion ends 2027-05-17; the announced subsequent USD rates per 1M tokens are 1 input, 0.05 cached input and 5 output. GitHub does not list a cache-write price. Automatic pricing uses the promotional rates until this card is updated after that date; there is no generic template."
   ]
 }

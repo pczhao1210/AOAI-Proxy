@@ -34,17 +34,40 @@ test("context tiers charge the whole request including cache and selected output
   }
 });
 
-test("xAI Grok prices remain references and do not create automatic Azure costs", () => {
-  for (const id of ["grok-4", "grok-4.3", "grok-4.6", "grok-4.7"]) {
+test("Grok 4.x cards select the administrator-approved xAI 200K whole-request tier", () => {
+  for (const [id, shortRates, longRates] of [
+    ["grok-4.3", [1.25, 0.2, 2.5], [2.5, 0.4, 5]],
+    ["grok-4.6", [2, 0.5, 6], [4, 1, 12]],
+    ["grok-4.7", [2, 0.5, 6], [4, 1, 12]]
+  ]) {
     const config = { models: [{ id, pricingRef: id }] };
-    const { cost } = settle(config, {
-      prompt_tokens: 200001,
-      completion_tokens: 1000,
-      prompt_tokens_details: { cached_tokens: 190000 }
-    });
-    assert.equal(cost.costStatus, "unknown", id);
-    assert.equal(cost.estimatedCostAmount, null, id);
+    for (const input of [199999, 200000]) {
+      const rates = input < 200000 ? shortRates : longRates;
+      const { cost } = settle(config, {
+        prompt_tokens: input,
+        completion_tokens: 1000,
+        prompt_tokens_details: { cached_tokens: 190000 }
+      });
+      assert.equal(cost.costStatus, "priced", id);
+      assert.equal(cost.pricing.actual.tier.id, input < 200000 ? "short <200K" : "long >=200K", id);
+      const expected = ((input - 190000) * rates[0] + 190000 * rates[1] + 1000 * rates[2]) / 1e6;
+      assert.ok(Math.abs(cost.amount - expected) < 1e-12, `${id} input=${input}`);
+    }
   }
+});
+
+test("Grok 4 has no cached-input meter, so reported cache hits stay partial instead of free", () => {
+  const config = { models: [{ id: "grok-4", pricingRef: "grok-4" }] };
+  const uncached = settle(config, { prompt_tokens: 200001, completion_tokens: 1000 }).cost;
+  assert.equal(uncached.costStatus, "priced");
+  assert.ok(Math.abs(uncached.amount - (200001 * 3 + 1000 * 15) / 1e6) < 1e-12);
+  const cached = settle(config, {
+    prompt_tokens: 200001,
+    completion_tokens: 1000,
+    prompt_tokens_details: { cached_tokens: 190000 }
+  }).cost;
+  assert.equal(cached.costStatus, "partial");
+  assert.match(cached.costReason, /cachedInputPer1mTokens/);
 });
 
 test("GPT catalog policies select the whole-request rate only above 272000 input tokens", () => {

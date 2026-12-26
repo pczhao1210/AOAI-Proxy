@@ -26,11 +26,10 @@
     "sourceType": "github-copilot-official",
     "status": "published",
     "deploymentType": "github-copilot",
-    "inputPer1mTokens": 2,
-    "cachedInputPer1mTokens": 0.1,
-    "outputPer1mTokens": 10
+    "inputPer1mTokens": 4,
+    "cachedInputPer1mTokens": 0.2,
+    "outputPer1mTokens": 20
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": null,
   "sources": {
     "lifecycle": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
@@ -45,6 +44,6 @@
   "notes": [
     "GitHub Copilot serves Google's model via GCP. discoveryObservation quotes the Copilot Chat supports record and the server's reasoning_effort choices. modelVersion and protocolProfiles.chat/completions.reasoning.default are not reported.",
     "The 2026-11-25 Copilot Business /models observation independently reports the window and prompt ceiling. maxOutputTokens was not reported; do not subtract the two values. These are service observations, not guaranteed limits for every client or account.",
-    "GitHub's introductory AI-credit rates end on 2026-12-01. From that date GitHub lists USD 4 input, 0.20 cached input and 20 output per 1M tokens. No cache-write rate is published. The snapshot is reference-only, not a time-aware price policy or a generic upstream template."
+    "GitHub's introductory AI-credit rates ended on 2026-12-01; pricing records the current USD 4 input, 0.20 cached input and 20 output per 1M tokens (rechecked 2026-12-26). No cache-write rate is published. Automatic pricing uses this table for the canonical ID unless a mapping row sets its own price."
   ]
 }

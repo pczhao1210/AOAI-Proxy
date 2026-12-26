@@ -41,6 +41,7 @@
     "status": "published",
     "inputPer1mTokens": 2,
     "cachedInputPer1mTokens": 0.1,
+    "cacheWritePer1mTokens": 2.5,
     "cacheWrite5mPer1mTokens": 2.5,
     "cacheWrite1hPer1mTokens": 4,
     "outputPer1mTokens": 10
@@ -60,6 +61,7 @@
     "Forced tool_choice any/tool and incompatible replayed thinking state can be rejected by the upstream; preserve native Messages objects rather than synthesizing thinking history.",
     "Anthropic's exact-model pricing table, checked 2026-10-11, publishes cache reads at 5% of base input and both TTL-specific cache-write rates. These rates are not inferred from Sonnet 5; deployment-specific surcharges and discounts are not included.",
     "modelVersion records Anthropic's verified 2026-09-28 release date; the canonical dateless Claude API ID is already pinned to its provider snapshot. maxInputTokens remains unpublished and is not inferred from contextWindow.",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

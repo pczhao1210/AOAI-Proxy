@@ -40,6 +40,7 @@
     "status": "published",
     "inputPer1mTokens": 10,
     "cachedInputPer1mTokens": 1,
+    "cacheWritePer1mTokens": 12.5,
     "cacheWrite5mPer1mTokens": 12.5,
     "cacheWrite1hPer1mTokens": 20,
     "outputPer1mTokens": 50
@@ -58,6 +59,7 @@
     "Microsoft Foundry lists this Anthropic-infrastructure offering as Preview; status describes that offering, not a universal lifecycle across Claude API, Bedrock and Vertex.",
     "Anthropic's exact-model pricing table, checked 2026-10-11, publishes cache-read and both TTL-specific cache-write rates. Regional surcharges and discounts are not included.",
     "maxInputTokens has not been independently verified for this deployment; no input ceiling is inferred from contextWindow minus maxOutputTokens.",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

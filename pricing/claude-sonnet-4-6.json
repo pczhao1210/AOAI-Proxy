@@ -43,6 +43,7 @@
     "status": "published",
     "inputPer1mTokens": 3,
     "cachedInputPer1mTokens": 0.3,
+    "cacheWritePer1mTokens": 3.75,
     "cacheWrite5mPer1mTokens": 3.75,
     "cacheWrite1hPer1mTokens": 6,
     "outputPer1mTokens": 15
@@ -63,6 +64,7 @@
     "protocolProfiles.messages.thinking.default remains unset because Anthropic's native omitted-field behavior is thinking off. shimDefault=adaptive is a proxy-only conversion policy that activates thinking only for cross-protocol requests asking for visible reasoning, not as an Anthropic default.",
     "The xhigh to max alias is a proxy compatibility mapping; xhigh is not an Anthropic-native effort level for Sonnet 4.6.",
     "Azure Foundry 可直接部署 Claude Sonnet 4.6，但微软文档当前说明 model-router 还不支持 claude-sonnet-4-6。",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

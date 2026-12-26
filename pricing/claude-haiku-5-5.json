@@ -49,6 +49,7 @@
         "promptTokensBelow": 100001,
         "inputPer1mTokens": 0.1,
         "cachedInputPer1mTokens": 0.01,
+        "cacheWritePer1mTokens": 0.125,
         "cacheWrite5mPer1mTokens": 0.125,
         "cacheWrite1hPer1mTokens": 0.2,
         "outputPer1mTokens": 0.5
@@ -58,6 +59,7 @@
         "promptTokensAtLeast": 100001,
         "inputPer1mTokens": 0.5,
         "cachedInputPer1mTokens": 0.05,
+        "cacheWritePer1mTokens": 0.625,
         "cacheWrite5mPer1mTokens": 0.625,
         "cacheWrite1hPer1mTokens": 1,
         "outputPer1mTokens": 2.5
@@ -80,6 +82,7 @@
     "Prompts up to and including 100K tokens use the short rates; larger prompts use the long rates for the whole request, including cache reads and TTL-specific writes. Batch discounts and deployment-specific surcharges are not represented by these standard Anthropic prices.",
     "The 128K output limit is for synchronous Messages. The separate Message Batches API supports 300K output with the output-300k-2026-03-24 beta header; that batch-only limit is not applied to proxy Messages routes.",
     "maxInputTokens remains independently unverified for this exact deployment/endpoint. No token ceiling is inferred from a sibling model, billing unit, or subtraction of other limits.",
-    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate."
+    "Azure's CCU billing documentation is the selected-host authority and delegates per-model token rates to Anthropic's official pricing table before contractual discounts. Retain the Anthropic publisher/source identity, existing hosting choices and separately sourced TTL rates; CCU is not a new token price or a reason to copy a different model's rate.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

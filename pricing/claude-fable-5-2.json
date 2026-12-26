@@ -40,6 +40,7 @@
     "status": "published",
     "inputPer1mTokens": 8,
     "cachedInputPer1mTokens": 0.2,
+    "cacheWritePer1mTokens": 10,
     "cacheWrite5mPer1mTokens": 10,
     "cacheWrite1hPer1mTokens": 16,
     "outputPer1mTokens": 40
@@ -59,6 +60,7 @@
     "The exact Foundry catalog entry and launch announcement list GA; the Microsoft Learn model roster still lists Preview. The selected Foundry deployment runs on Anthropic infrastructure and uses native Messages.",
     "Adaptive thinking is always on. Manual budgets, disabled thinking and forced tool choice are rejected by the upstream. Computer use requires the current toolset on Foundry; structured outputs are unavailable with customer-managed encryption keys.",
     "maxInputTokens is not separately published for this deployment. The published 1M limit is the context window, not a separately verified input ceiling.",
-    "The Foundry launch table publishes the base Messages rates and 5-minute write rate; its CCU documentation delegates token pricing to Anthropic, which also publishes the 1-hour cache write rate. Batch is separate from the synchronous Messages rates. Select claude-fable-5-2-fast for Fast mode in Foundry."
+    "The Foundry launch table publishes the base Messages rates and 5-minute write rate; its CCU documentation delegates token pricing to Anthropic, which also publishes the 1-hour cache write rate. Batch is separate from the synchronous Messages rates. Select claude-fable-5-2-fast for Fast mode in Foundry.",
+    "cacheWritePer1mTokens repeats the 5-minute write rate because Anthropic's prompt cache defaults to a 5-minute lifetime. It prices writes only when usage omits the cache_creation TTL breakdown; reported 5m/1h counts keep their own rates."
   ]
 }

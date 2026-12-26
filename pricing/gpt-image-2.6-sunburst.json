@@ -38,7 +38,6 @@
       }
     }
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "routes": {
       "*": "openai-image"
@@ -56,6 +55,6 @@
     "OpenAI documents complexity (low, medium, high; default high) separately from quality (low, medium, high, xhigh, max, auto; default auto). These are publisher defaults, not proxy-injected parameters.",
     "Despite the launch post's SVG and markup examples, the Foundry catalog lists SVG and GIF output and markup-guided edits as unavailable on Azure.",
     "contextWindow, maxInputTokens and maxOutputTokens are not published in the Foundry or OpenAI model listings. Image dimensions are not token limits.",
-    "Verified 2026-12-22 against Azure OpenAI Media Global consumption meters abbreviated Image26 sunbst and Microsoft's Global Standard pricing table. Text output is not applicable; pricingCatalogEntry is null to keep image rates out of scalar text billing."
+    "Verified 2026-12-22 against Azure OpenAI Media Global consumption meters abbreviated Image26 sunbst and Microsoft's Global Standard pricing table. Text output is not applicable; Automatic pricing applies the image rates per reported usage channel, not as scalar text."
   ]
 }

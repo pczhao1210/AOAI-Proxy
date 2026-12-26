@@ -138,6 +138,32 @@ test("media pricing separates modalities and caches and rejects incomplete count
   assert.equal(estimateMediaCost(zero, pricing).estimatedCostAmount, 0);
 });
 
+test("media token pricing assigns unreported detail only to the route's native channel", () => {
+  const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-12, `${actual} != ${expected}`);
+  const tts = { billingUnit: "1M tokens", inputPer1mTokens: 0.6, channels: { audio: { outputPer1mTokens: 12 } } };
+  const speech = normalizeMediaUsage({ input_tokens: 20, output_tokens: 1000, total_tokens: 1020 });
+  close(estimateMediaCost(speech, tts, { route: "audio/speech" }).estimatedCostAmount, (20 * 0.6 + 1000 * 12) / 1e6);
+  assert.equal(estimateMediaCost(speech, tts).estimatedCostAmount, null);
+
+  const stt = { billingUnit: "1M tokens", inputPer1mTokens: 1.25, outputPer1mTokens: 5, channels: { audio: { inputPer1mTokens: 3 } } };
+  const transcript = normalizeMediaUsage({ type: "tokens", input_tokens: 110, output_tokens: 30, total_tokens: 140,
+    input_token_details: { text_tokens: 10, audio_tokens: 100 } });
+  const expected = (10 * 1.25 + 100 * 3 + 30 * 5) / 1e6;
+  close(estimateMediaCost(transcript, stt, { route: "audio/transcriptions" }).estimatedCostAmount, expected);
+  close(estimateMediaCost(transcript, stt).estimatedCostAmount, expected);
+
+  const image = { billingUnit: "1M tokens", inputPer1mTokens: 5, channels: { image: { inputPer1mTokens: 8, outputPer1mTokens: 30 } } };
+  const edit = normalizeMediaUsage({ input_tokens: 300, output_tokens: 4000,
+    input_tokens_details: { text_tokens: 50, image_tokens: 250 } });
+  close(estimateMediaCost(edit, image, { route: "images/edits" }).estimatedCostAmount, (50 * 5 + 250 * 8 + 4000 * 30) / 1e6);
+  assert.equal(estimateMediaCost(normalizeMediaUsage({ input_tokens: 300, output_tokens: 4000 }), image,
+    { route: "images/edits" }).estimatedCostAmount, null);
+
+  const tracker = createMediaUsageTracker({ pricing: tts, route: "audio/speech" });
+  tracker.observe("speech", { input_tokens: 20, output_tokens: 1000, total_tokens: 1020 });
+  assert.equal(tracker.snapshot().costStatus, "priced");
+});
+
 test("media duration and character pricing use explicit units and distinguish unknown from free", () => {
   const duration = normalizeMediaUsage({ type: "duration", seconds: 90 });
   assert.ok(Math.abs(estimateMediaCost(duration, { currency: "USD", billingUnit: "minute", perMinute: 0.006 }).estimatedCostAmount - 0.009) < 1e-12);

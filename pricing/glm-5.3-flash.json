@@ -31,7 +31,6 @@
     "cachedInputPer1mTokens": 0.038,
     "outputPer1mTokens": 0.625
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "targetModel": "FW-GLM-5.3-Flash"
   },
@@ -45,6 +44,6 @@
   "notes": [
     "The template selects Foundry's FW-GLM-5.3-Flash deployment, not a Fireworks-account model path. Microsoft lists a 1M context and multimodal image input; no exact output limit or reasoning-effort default is published for this Flash offering.",
     "maxInputTokens, maxOutputTokens remain independently unverified for this exact deployment/endpoint. No token ceiling is inferred from a sibling model, billing unit, or subtraction of other limits.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Fireworks Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained."
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Fireworks Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Rechecked 2026-12-26: automatic pricing uses these Global meters; Data Zone, Batch, provisioned or negotiated charges need an explicit pricing override."
   ]
 }

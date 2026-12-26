@@ -27,7 +27,6 @@
     "cachedInputPer1mTokens": 0.075,
     "outputPer1mTokens": 7.5
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": null,
   "sources": {
     "lifecycle": "https://docs.github.com/en/copilot/reference/ai-models/supported-models",
@@ -40,6 +39,6 @@
   "notes": [
     "The supplied Copilot discovery shows Chat as the upstream protocol. GitHub documents coding and tool use on this GCP-hosted model. Other modalities or capabilities are undeclared, not rejected; Google API features are not evidence about the Copilot channel.",
     "modelVersion, contextWindow, maxInputTokens and maxOutputTokens are not established by the available Copilot discovery or public documentation. Neither protocolProfiles.chat/completions.reasoning.levels nor protocolProfiles.chat/completions.reasoning.default is independently established here; only the Copilot Chat parameter path is recorded.",
-    "GitHub publishes a single AI-credit token rate table and no separate cache-write price for Hydrogen. It is not a Google API tariff; the model is selected through authorized Copilot discovery, not a generic template."
+    "GitHub publishes a single AI-credit token rate table and no separate cache-write price for Hydrogen. It is not a Google API tariff; the model is selected through authorized Copilot discovery, not a generic template. Rechecked 2026-12-26; automatic pricing uses this table for the canonical ID unless a mapping row sets its own price."
   ]
 }

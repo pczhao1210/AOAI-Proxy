@@ -22,7 +22,6 @@
     "inputPer1mTokens": 0.25,
     "outputPer1mTokens": 1
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "targetModel": "Llama-4-Maverick-17B-128E-Instruct-FP8"
   },
@@ -36,6 +35,6 @@
     "model-router 使用的是简化路由名 llama4-maverick-instruct，这里同时兼容 Azure 模型目录中的完整模型名。",
     "modelVersion has not been independently verified as an exact deployment snapshot; the stable model ID is retained rather than inventing a release date or copying a sibling version.",
     "The selected Llama 4 Maverick 17B Global meters belong to Azure Llama Models, not Azure Machine Learning. Regional and Data Zone deployment prices differ and are not selected.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Llama Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained."
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure Llama Models', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Rechecked 2026-12-26: automatic pricing uses these Global meters; Data Zone, Batch, provisioned or negotiated charges need an explicit pricing override."
   ]
 }

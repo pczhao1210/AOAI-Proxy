@@ -38,7 +38,6 @@
       }
     }
   },
-  "pricingCatalogEntry": null,
   "proxyTemplate": {
     "routes": {
       "*": "openai-image"
@@ -55,7 +54,7 @@
     "Native quality values are low, medium, high, xhigh, max and auto. Custom dimensions support up to 4K; the upstream validates size and quality constraints.",
     "This proxy template exposes images/generations; native model editing capabilities do not imply a proxy images/edits endpoint.",
     "contextWindow, maxInputTokens, maxOutputTokens remain independently unverified for this exact deployment/endpoint. No token ceiling is inferred from a sibling model, billing unit, or subtraction of other limits.",
-    "The exact Azure model meters independently price text input, image input and image output; unpublished cache or text-output rates remain absent. pricingCatalogEntry=null is retained so this metadata update does not enable scalar text billing for media.",
-    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure OpenAI Media', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Existing pricingCatalogEntry opt-outs are retained."
+    "The exact Azure model meters independently price text input, image input and image output; unpublished cache or text-output rates remain absent. Automatic pricing applies the published rates per reported usage channel; unreported input or output detail defaults to the route's text-input and image-output channel, and usage requiring an unpublished rate remains unknown.",
+    "Verified 2026-11-06 against Azure Retail Prices API serviceName='Foundry Models', productName='Azure OpenAI Media', using exact-model Global consumption meters and their published units. Batch, Flex, Priority, Data Zone and negotiated discounts are not selected. Rechecked 2026-12-26: automatic pricing uses these Global meters; Data Zone, Batch, provisioned or negotiated charges need an explicit pricing override."
   ]
 }

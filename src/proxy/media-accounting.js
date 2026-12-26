@@ -11,11 +11,18 @@ export function resolveMediaPricing(config, model, upstream, descriptor, targetU
   }
   const definition = descriptor?.definition || findPricingDefinitionForModel(model);
   const pricing = definition?.pricing;
-  let azureEndpoint = true;
+  let target = null;
   try {
-    const target = new URL(targetUrl);
-    azureEndpoint = target.pathname.startsWith("/openai/") || /\.(azure\.com|microsoft\.com)$/.test(target.hostname);
+    target = new URL(targetUrl);
   } catch {}
+  const azureHost = !!target && /\.(azure\.com|microsoft\.com)$/.test(target.hostname);
+  if (["azure-retail-prices-api", "azure-official"].includes(pricing?.sourceType)) {
+    // Azure-published card rates apply only when the request is evidently served by Azure.
+    const azure = azureHost || model?.hostingMode === "azure" || String(upstream?.provider || "").startsWith("azure");
+    if (!azure || pricing.status !== "published" || !pricing.billingUnit) return null;
+    return structuredClone({ ...pricing, source: `pricing-library.${definition.id}` });
+  }
+  const azureEndpoint = !target || azureHost || target.pathname.startsWith("/openai/");
   if (azureEndpoint || model?.hostingMode === "azure" || !["openai", "openai-api"].includes(upstream?.provider)
     || pricing?.sourceType !== "openai-official" || pricing.status !== "published") return null;
   return structuredClone({ ...pricing, source: `pricing-library.${definition.id}` });

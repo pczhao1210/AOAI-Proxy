@@ -260,9 +260,8 @@ test("remote sync retains new model routes, prices and automatic token pricing s
       assert.deepEqual(saved, raw, raw.id);
       const card = findPricingDefinitionForModel({ pricingRef: raw.id });
       assert.deepEqual(card.pricing, raw.pricing, raw.id);
-      const automatic = raw.id.startsWith("gpt-");
-      assert.deepEqual(card.pricingCatalogEntry, automatic ? raw.pricing : null, raw.id);
-      assert.equal(compileDefinitionPricing(card).pricing !== null, automatic, raw.id);
+      assert.deepEqual(card.pricingCatalogEntry, raw.pricing, raw.id);
+      assert.equal(!!compileDefinitionPricing(card).pricing?.channels, raw.id.startsWith("mai-image"), raw.id);
       assert.equal(resolveModelDescriptor(raw.id).catalogId, raw.id);
       assert.deepEqual(config.models.find(model => model.id === raw.id).routes, raw.proxyTemplate.routes, raw.id);
     }

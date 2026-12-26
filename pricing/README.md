@@ -18,16 +18,24 @@ expand into complete runtime/admin objects; old full cards remain accepted.
   the default (non-`12hr`) write meter. Record longer opt-in lifetimes as
   reference fields such as `cacheWrite12hPer1mTokens`; they are not executable
   and do not justify `pricingCatalogEntry: null`. Messages cards keep
-  `cacheWrite5mPer1mTokens`/`cacheWrite1hPer1mTokens` because usage reports
-  each TTL.
+  `cacheWrite5mPer1mTokens`/`cacheWrite1hPer1mTokens` for TTL-reported writes
+  and set `cacheWritePer1mTokens` to Anthropic's default 5-minute rate for
+  writes reported without a TTL breakdown.
 - Flat prices live directly under `pricing`. For whole-request prices, write
   rates only in `pricing.tiers`, with `tiering` and explicit interval bounds.
   Do not duplicate the short tier at the root. Unknown/unpublished rates are
   omitted, never filled with zero; independently published zero prices remain zero.
-- Omit a duplicate `pricingCatalogEntry`: absence uses `pricing`. Keep explicit
-  `pricingCatalogEntry: null` for automatic-text-pricing opt-out, including
-  media/reference-only cards. A distinct non-null entry remains a supported
-  intentional override, not another copy to keep in sync.
+- Omit a duplicate `pricingCatalogEntry`: absence uses `pricing`. Every active
+  card with a published executable rate should price automatically. Keep
+  explicit `pricingCatalogEntry: null` only when no rate can be selected:
+  unavailable or unverified prices, a unit the runtime cannot meter (such as
+  megapixels), or an archived PTU-only offering. Media token channels,
+  duration/character units and Copilot rates are not opt-out reasons. A
+  distinct non-null entry remains a supported intentional override, not
+  another copy to keep in sync.
+- Root token rates are text rates. Audio/image token rates live under
+  `channels.audio` / `channels.image` with the same field names. Channel rates
+  cannot be combined with `tiers` and cannot carry cache-write rates.
 - Use `proxyTemplate: {}` when the model is offered as a template and needs no
   overrides. It inherits root `id`, `displayName`, and `capabilities`;
   `targetModel` and `pricingRef` default to root `id`. Keep only exceptions such
@@ -286,8 +294,9 @@ and effort choices are included only where corroborated by exact-model
 Copilot evidence; a different account or discovery API version can report
 different limits. The three active Gemini cards and the MAI flagship have no ordinary
 upstream template. Their [GitHub AI-credit prices](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing)
-are reference rates, not automatic charges. Check the dated promotions before
-setting a channel price; missing cache-write rates do not mean zero.
+price Copilot usage automatically since 2026-12-26 (see the automatic
+pricing audit below). Check the dated promotions after each sync; missing
+cache-write rates do not mean zero.
 [Gemini 3.8 Flash](archive/gemini-3.8-flash.json) and [Gemini 4 Argon](archive/gemini-4-argon.json)
 were archived following [GitHub's 2026-12-14 deprecation announcement](https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december/);
 use Hydrogen and Carbon, respectively, for new mappings.
@@ -296,8 +305,55 @@ The cards do not automatically rebind either model.
 MAI Code 2 Flash also has an [Azure-direct offering](https://ai.azure.com/catalog/models/mai-code-2-flash).
 Its ordinary template uses the Foundry card's Preview version, limits and
 native interfaces; its prices are commercial Azure Global Standard meters.
-On a Copilot binding, only that channel's discovered routes and explicit
-mapping price apply, not the Foundry default or rate.
+On a Copilot binding, only that channel's discovered routes apply. Pricing
+uses the effective binding `pricing` first: the mapping row's own price, or
+else the public model's override. Otherwise the binding shares the canonical
+model's chain: `access.pricingCatalog[canonicalModelId]`, then the card. The
+same model ID therefore prices the same through Foundry and Copilot.
+
+#### 2026-12-26 automatic pricing audit
+
+Every active card with `pricingCatalogEntry: null` was reviewed. An explicit
+`null` now remains only where no rate can be selected; every other active card
+prices new requests from `pricing`. Administrator overrides still take
+precedence, and historical events are not repriced.
+
+- Kimi K2.6/K3, GLM-5.3 Flash, DeepSeek V4.1 Flash, Llama 4 Maverick, Grok 4
+  and MAI Code 2 Flash already recorded verified Azure Global meters; only the
+  opt-out was removed. Grok 4 has no cached-input meter, so its reported cache
+  hits stay `partial` rather than free.
+- At administrator direction, Grok 4.3/4.6/4.7 use their Azure-sourced
+  short/long rates with xAI's whole-request boundary: at **200,000** prompt
+  tokens (including cache), the long rate applies to the whole request. Azure
+  does not publish its own boundary, so this is an approved policy, not a
+  verified Azure invoice rule.
+- GitHub Copilot's published AI-credit token rates for Gemini 4
+  Carbon/Hydrogen/Neon and MAI Code 2 are now executable. Carbon is corrected
+  to **4/0.20/20** USD per 1M input, cache-read and output tokens. A Copilot
+  binding without its own price shares the canonical model's pricing, so the
+  same model ID prices the same through Foundry and Copilot.
+- Anthropic's default prompt-cache lifetime is 5 minutes. All 15 Claude
+  cards, including both Haiku 5.5 tiers, set `cacheWritePer1mTokens` to that
+  5-minute write rate. Previously, writes without a TTL breakdown, including
+  every Chat/Responses shim write, were `partial`. TTL-specific rates still
+  price Messages `cache_creation` breakdowns. Foundry's breakdown has not been
+  verified against a live deployment.
+- The 21 Azure media token-channel and duration cards drop `null`. They include
+  the GPT Image 2/2.5/2.6, MAI Image 2.6/2.7 (and Flash), GPT-4o
+  audio/Realtime/transcribe/TTS and GPT Realtime 2/2.1/Translate/Whisper cards.
+  Image generation is priced through the text path. HTTP audio, image edits
+  and Realtime use the Azure-only media fallback. See
+  [Media usage pricing](#media-usage-pricing).
+- The PTU-only GLM-5 and MiniMax M2.5 cards moved to the
+  [archive](archive/README.md#2026-12-26-additions).
+- DeepSeek V4.1 Flash 1017 (unverified meter), MAI Voice 2/2 Flash (no current
+  price) and FLUX.2 Pro/Flex (megapixel billing) remain unpriced. Only Global
+  Standard meters are represented; Data Zone, Batch and provisioned rates are
+  not selected.
+
+This supersedes the automatic-pricing opt-out descriptions in the Grok, Kimi,
+DeepSeek V4.1 Flash, GLM/MiniMax PTU, MAI Image, Azure media and Copilot
+entries below.
 
 #### 2026-12-26 default cache-lifetime pricing
 
@@ -323,9 +379,11 @@ mapping price apply, not the Foundry default or rate.
   request that explicitly sets `prompt_cache_options.ttl: "12h"` is therefore
   estimated at the 30-minute rate, half the actual write charge. For workloads
   that depend on 12-hour writes, use an administrator price override.
-- Messages cards are unchanged: Anthropic usage reports 5-minute and 1-hour
-  write counts separately, priced at their own rates. Models before GPT-5.6
-  have no cache-write charge.
+- Anthropic usage reports 5-minute and 1-hour write counts separately, and
+  they are priced at their own rates. Claude cards also set the default
+  5-minute rate as `cacheWritePer1mTokens` for writes without that breakdown
+  (see the automatic pricing audit above). Models before GPT-5.6 have no
+  cache-write charge.
 - This supersedes the cache-lifetime opt-out descriptions in the GPT-6.1 Terra,
   GPT-6.2 and GPT-6.3 Astra entries below.
 
@@ -763,11 +821,12 @@ rates are included. Existing `models[].pricing` and `access.pricingCatalog`
 overrides are not removed by catalog sync and may need deliberate replacement
 or removal before the new card policies apply.
 
-Grok 4.3, 4.6 and 4.7 retain their **xAI-official** whole-request tier tables at
-`promptTokensAtLeast: 200000` as reference data. The xAI model pages explicitly
-apply the higher rate to all tokens when the prompt reaches 200K. These are not
-Azure prices; `pricingCatalogEntry: null` disables automatic Azure cost
-calculation until the selected Azure meter is verified.
+Grok 4.3, 4.6 and 4.7 use whole-request tier tables at
+`promptTokensAtLeast: 200000`. Their short/long rates are Azure-sourced. xAI's
+model pages apply the higher rate to all tokens once the prompt reaches 200K;
+Azure does not publish its own boundary. Since 2026-12-26 that xAI boundary
+is executable at administrator direction, not as a verified Azure invoice
+rule.
 
 OpenAI's published standard pricing also has 272K prompt-context tiers for
 `gpt-5.5`, `gpt-5.4`, and `gpt-5.4-pro`. Their `pricing.tiers` list per-million
@@ -857,10 +916,22 @@ usage before protocol conversion, so cache details are not lost by a shim.
 
 Executable pricing is selected in this order:
 
-1. A nonempty `models[].pricing` override.
-2. A nonempty `access.pricingCatalog[pricingRef]` override.
+1. A nonempty `models[].pricing` override. A GitHub Copilot binding uses its
+   effective binding `pricing`: the mapping row's own price, or else the
+   public model's override.
+2. A nonempty `access.pricingCatalog[pricingRef]` override. For Copilot,
+   `pricingRef` is the mapping's `canonicalModelId`.
 3. The card's `pricing`, unless `pricingCatalogEntry` explicitly overrides it
    (including `null` to opt out).
+
+Policies with `channels` split text JSON/SSE usage into text, audio and image
+tokens (for example, image generation and audio-capable Chat). Reported
+`*_tokens_details` channel counts must sum to their total. Only the route's
+native channel receives an unreported remainder: image output for image
+generation, and text otherwise. Cached tokens without a channel breakdown
+belong to the only input channel with tokens; an ambiguous split stays
+unknown. Channel policies do not price Messages usage or reported cache
+writes; those requests stay unknown. Locally estimated usage is partial.
 
 `pricingCatalogEntry: null` remains an explicit opt-out. Root `pricing.tiers`
 can therefore document prices without enabling automatic billing. To enable a
@@ -910,8 +981,8 @@ rate.
 Each executable tier should have a unique, descriptive `id`. Runtime breakdowns
 display the captured ID verbatim and group by actual model plus ID, not by price
 or interval alone. The active GPT cards use `short <=272K` / `long >272K`;
-Grok 4.3/4.6/4.7 use `short <200K` / `long >=200K` for their xAI reference
-tiers. `K` means 1,000 tokens.
+Grok 4.3/4.6/4.7 use `short <200K` / `long >=200K` for their
+administrator-approved xAI-boundary tiers. `K` means 1,000 tokens.
 Numeric bounds select rates; the ID is never parsed to determine billing.
 Keep IDs stable for price-only changes and update their boundary text when a
 threshold changes. Reusing an ID across different historical bounds merges those
@@ -947,7 +1018,10 @@ as ordinary input.
 
 Chat and Responses `cache_write_tokens` do not report a lifetime, so they use
 `cacheWritePer1mTokens`, the provider's default-lifetime rate. On Azure GPT-5.6
-and later, that is the 30-minute rate. Reference-only longer-lifetime fields
+and later, that is the 30-minute rate. Claude cards set it to Anthropic's
+default 5-minute rate. That rate prices shimmed Chat/Responses writes and
+Messages writes without a TTL breakdown, so unreported 1-hour writes are
+underestimated. Reference-only longer-lifetime fields
 such as `cacheWrite12hPer1mTokens` are ignored by the runtime. Explicit
 12-hour Responses writes are therefore estimated at the default rate.
 
@@ -1029,16 +1103,24 @@ for those data-only updates. The independent media estimator below is unchanged.
 ### Media usage pricing
 
 HTTP audio/image-edit, Realtime WebSocket and WebRTC accounting uses a separate
-media estimator. It does not apply legacy text-only `pricingCatalogEntry` rates
-to audio, images or duration. Image generation on its existing route retains its
-existing accounting path; per-image/size/quality media prices are not implemented.
+media estimator. It reads the card's `pricing`, not `pricingCatalogEntry`.
+Image generation stays on the text accounting path, which prices the same
+text/image token channels from the executable card policy. Per-image,
+size/quality and megapixel prices are not implemented.
 
 Price selection is `models[].pricing`, then `access.pricingCatalog[pricingRef]`,
-then a published `openai-official` model-card price for an OpenAI-mode upstream.
+then a published model-card price whose source matches the serving host:
+
+- `azure-retail-prices-api` / `azure-official` cards with a `billingUnit` apply
+  only to Azure-served requests: an `*.azure.com` / `*.microsoft.com` host,
+  `hostingMode: "azure"` or an `azure*` upstream provider. This includes MAI
+  Speech character and duration rates.
+- `openai-official` cards apply only to an OpenAI-mode upstream outside Azure
+  hosts, `/openai/` paths and Azure hosting.
+
 An explicit nonempty override without `billingUnit` disables automatic fallback.
-Automatic OpenAI rates are not used for Azure hosting or Azure endpoint paths;
-Azure/Speech/custom prices require an administrator-verified explicit override.
-Catalog rate publication is not real-provider billing acceptance.
+Other custom or third-party hosts require an administrator-verified explicit
+override. Catalog rate publication is not real-provider billing acceptance.
 
 All unit prices and budget amounts must be maintained as USD numbers. Legacy
 `currency`/`defaultCurrency` fields remain accepted and editable; they neither
@@ -1067,10 +1149,20 @@ one-second increments; this is not a global rounding rule for audio or Realtime.
 
 Token rates for text live at the price root; audio/image rates use the same names
 under `channels.audio` / `channels.image`. Per-million rates take precedence.
-Channels must sum to the corresponding total, and cached channels to cached total.
-Unreported text remainder is not inferred. Zero counters are preserved; unknown
-prices or incomplete counters do not become zero-cost requests. Binary TTS without
-reported usage therefore remains unknown even with a configured character price.
+Reported channel counts must sum to the corresponding total, and cached channels
+to the cached total. Only the route's native channel receives an unreported
+remainder:
+
+- speech output is audio;
+- transcription/translation input is audio;
+- image output is image;
+- other routes are text.
+
+Image edits must report their input channels. Cached tokens without a breakdown
+belong to the only input channel with tokens; ambiguous splits stay unknown.
+Zero counters are preserved; unknown prices or incomplete counters do not
+become zero-cost requests. Binary TTS without reported usage therefore remains
+unknown even with a configured character price.
 
 Each response/item retains its in-memory price snapshot; auxiliary transcription
 has its own model price. Duplicate terminals do not bill twice, and cumulative

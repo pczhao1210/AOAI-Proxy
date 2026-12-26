@@ -1,41 +1,18 @@
+import { normalizeTokenChannelUsage, priceTokenChannels, splitTokenChannels } from "../channel-pricing.js";
 import { compilePricingPolicy } from "../token-pricing.js";
 
-const TOKEN_FIELDS = Object.freeze({
-  inputTokens: ["input_tokens", "prompt_tokens"],
-  outputTokens: ["output_tokens", "completion_tokens"],
-  totalTokens: ["total_tokens"]
-});
-
 export function normalizeMediaUsage(raw) {
-  const counters = {};
-  const add = (name, value, integer = true) => {
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0 && (!integer || Number.isSafeInteger(value))) counters[name] = value;
-  };
+  const counters = normalizeTokenChannelUsage(raw);
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    for (const [name, fields] of Object.entries(TOKEN_FIELDS)) {
-      const field = fields.find(candidate => Object.hasOwn(raw, candidate));
-      if (field) add(name, raw[field]);
+    if (raw.type === "duration" && typeof raw.seconds === "number" && Number.isFinite(raw.seconds) && raw.seconds >= 0) {
+      counters.durationSeconds = raw.seconds;
     }
-    const input = raw.input_token_details ?? raw.input_tokens_details ?? raw.prompt_tokens_details;
-    const output = raw.output_token_details ?? raw.output_tokens_details ?? raw.completion_tokens_details;
-    add("cachedTokens", input?.cached_tokens);
-    for (const [name, details] of [["input", input], ["output", output]]) {
-      for (const modality of ["audio", "text", "image"]) {
-        const title = modality[0].toUpperCase() + modality.slice(1);
-        add(`${name}${title}Tokens`, details?.[`${modality}_tokens`]);
-      }
-    }
-    for (const modality of ["audio", "text", "image"]) {
-      const title = modality[0].toUpperCase() + modality.slice(1);
-      add(`cached${title}Tokens`, input?.cached_tokens_details?.[`${modality}_tokens`]);
-    }
-    if (raw.type === "duration") add("durationSeconds", raw.seconds, false);
-    add("inputCharacters", raw.input_characters);
+    if (Number.isSafeInteger(raw.input_characters) && raw.input_characters >= 0) counters.inputCharacters = raw.input_characters;
   }
   return { raw, counters, usageStatus: Object.keys(counters).length ? "observed" : "unknown", costStatus: "unknown", estimatedCostAmount: null };
 }
 
-export function estimateMediaCost(usage, pricing) {
+export function estimateMediaCost(usage, pricing, { route = "" } = {}) {
   const unknown = { costStatus: "unknown", estimatedCostAmount: null, currency: "USD" };
   if (usage?.usageStatus !== "observed" || !pricing || pricing.status === "unavailable") return unknown;
   if (Object.hasOwn(pricing, "billingIncrementSeconds")) compilePricingPolicy(pricing);
@@ -62,38 +39,23 @@ export function estimateMediaCost(usage, pricing) {
   } else if (pricing.billingUnit === "1M characters") {
     if (!charge("inputCharacters", counters.inputCharacters, pricing.per1mCharacters, 1000000)) return unknown;
   } else if (pricing.billingUnit === "1M tokens" || pricing.billingUnit === "1K tokens") {
-    let cachedTotal = 0;
-    for (const direction of ["input", "output"]) {
-      const total = counters[`${direction}Tokens`];
-      if (!Number.isSafeInteger(total) || total < 0) return unknown;
-      let channelTotal = 0;
-      for (const channel of ["text", "audio", "image"]) {
-        const title = channel[0].toUpperCase() + channel.slice(1);
-        const counter = `${direction}${title}Tokens`;
-        const rates = channel === "text" ? pricing : pricing.channels?.[channel];
-        const quantity = counters[counter] ?? 0;
-        if (!Number.isSafeInteger(quantity) || quantity < 0) return unknown;
-        channelTotal += quantity;
-        const cached = direction === "input" ? counters[`cached${title}Tokens`] ?? (counters.cachedTokens === 0 || quantity === 0 ? 0 : undefined) : 0;
-        if (!Number.isSafeInteger(cached) || cached < 0 || cached > quantity) return unknown;
-        const rate = name => valid(rates?.[`${name}Per1mTokens`]) ? rates[`${name}Per1mTokens`] / 1000000
-          : valid(rates?.[`${name}Per1kTokens`]) ? rates[`${name}Per1kTokens`] / 1000 : undefined;
-        if (!charge(counter, quantity - cached, rate(direction), 1)) return unknown;
-        if (direction === "input") {
-          cachedTotal += cached;
-          if (!charge(`cached${title}Tokens`, cached, rate("cachedInput"), 1)) return unknown;
-        }
-      }
-      if (channelTotal !== total) return unknown;
-    }
-    if (!Number.isSafeInteger(counters.cachedTokens) || cachedTotal !== counters.cachedTokens) return unknown;
-    if (Object.hasOwn(counters, "totalTokens") && counters.totalTokens !== counters.inputTokens + counters.outputTokens) return unknown;
+    const { split, error } = splitTokenChannels(counters, route);
+    if (error) return unknown;
+    const rateFor = (channel, name) => {
+      const rates = channel === "text" ? pricing : pricing.channels?.[channel];
+      return valid(rates?.[`${name}Per1mTokens`]) ? rates[`${name}Per1mTokens`]
+        : valid(rates?.[`${name}Per1kTokens`]) ? rates[`${name}Per1kTokens`] * 1000 : undefined;
+    };
+    const priced = priceTokenChannels(split, rateFor);
+    if (priced.error) return unknown;
+    amount = priced.amount;
+    components.push(...priced.components);
   } else return unknown;
   if (!Number.isFinite(amount)) return unknown;
   return { costStatus: "priced", estimatedCostAmount: amount, currency: "USD", components };
 }
 
-export function createMediaUsageTracker({ maxItems = 1024, pricing = null } = {}) {
+export function createMediaUsageTracker({ maxItems = 1024, pricing = null, route = "" } = {}) {
   const seen = new Map();
   const totals = {};
   const defaultPricing = structuredClone(pricing);
@@ -126,7 +88,7 @@ export function createMediaUsageTracker({ maxItems = 1024, pricing = null } = {}
         if (entry.pricing?.source) pricingSources.add(entry.pricing.source);
         const usageStatus = Object.keys(entry.counters).length ? "observed" : "unknown";
         if (usageStatus === "unknown") unknownUsageItems += 1;
-        const cost = estimateMediaCost({ counters: entry.counters, usageStatus }, entry.pricing);
+        const cost = estimateMediaCost({ counters: entry.counters, usageStatus }, entry.pricing, { route });
         if (cost.costStatus !== "priced") unknownCostItems += 1;
         else knownCostAmounts[cost.currency] = (knownCostAmounts[cost.currency] ?? 0) + cost.estimatedCostAmount;
       }
