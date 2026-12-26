@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement, useState } from "react";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { fireEvent, loadAdminModule, renderElement, setupWorkspaceFormTests } from "./lib/admin-workspace-form.js";
 import { getAdminBasePath, fetchRuntime } from "../admin-ui/src/api.js";
 import { createTestContext } from "./lib/harness.js";
@@ -130,6 +133,28 @@ test("language files have matching keys and interpolation variables", async () =
   for (const key of Object.keys(en)) {
     const variables = value => [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
     assert.deepEqual(variables(en[key]), variables(zh[key]), key);
+  }
+});
+
+test("admin bundle resolves shared React packages from the root install through package exports", async () => {
+  const { createServer } = await import("vite");
+  const cacheDir = await mkdtemp(path.join(tmpdir(), "aoai-proxy-vite-resolve-"));
+  const vite = await createServer({
+    configFile: fileURLToPath(new URL("../admin-ui/vite.config.js", import.meta.url)),
+    cacheDir,
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { middlewareMode: true, watch: null, ws: false },
+    appType: "custom"
+  });
+  try {
+    const importer = fileURLToPath(new URL("../admin-ui/src/main.jsx", import.meta.url));
+    const resolve = async id => (await vite.environments.client.pluginContainer.resolveId(id, importer)).id.split("?")[0];
+    const rootModule = file => fileURLToPath(new URL(`../node_modules/${file}`, import.meta.url));
+    assert.equal(await resolve("react-hot-toast"), rootModule("react-hot-toast/dist/index.mjs"));
+    assert.equal(await resolve("react-dom/client"), rootModule("react-dom/client.js"));
+  } finally {
+    await vite.close();
+    await rm(cacheDir, { recursive: true, force: true });
   }
 });
 
