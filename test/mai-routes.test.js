@@ -99,18 +99,30 @@ test("MAI native Image and Thinking wire contracts", async context => {
     for (const pricingRef of ["mai-image-2.6", "mai-image-2.6-flash", "mai-image-2.7", "mai-image-2.7-flash"]) {
       await context.test(`${pricingRef} generation JSON`, async () => {
         ctx.clearUpstreamRequests();
-        const dimension = pricingRef.startsWith("mai-image-2.7") ? 2048 : 1024;
+        const is27 = pricingRef.startsWith("mai-image-2.7");
+        const dimension = is27 ? 2048 : 1024;
         const body = { model: `public-${pricingRef}`, prompt: "A poster", size: `${dimension}x${dimension}`,
-          ...(pricingRef.startsWith("mai-image-2.7") ? { background: "transparent" }
-            : { web_grounding: true, auto_aspect_ratio: false }),
+          response_format: "b64_json",
+          ...(is27 ? { background: "transparent" } : { web_grounding: true, auto_aspect_ratio: false }),
           extension: { preserve: true } };
         const response = await ctx.publicRequest("/v1/images/generations", { method: "POST", json: body });
         assert.equal(response.status, 200, response.text);
         assert.deepEqual(response.json, JSON.parse(upstreamPayload));
         const { size, ...expected } = body;
+        if (is27) delete expected.response_format;
         assertRequest("/mai/v1/images/generations", { ...expected, model: `deployment-${pricingRef}`, width: dimension, height: dimension });
       });
     }
+
+    await context.test("MAI Image 2.7 Flash returns native base64 even when the client requests a URL", async () => {
+      ctx.clearUpstreamRequests();
+      const response = await ctx.publicRequest("/v1/images/generations", {
+        method: "POST", json: { model: "public-mai-image-2.7-flash", prompt: "A poster", response_format: "url" }
+      });
+      assert.equal(response.status, 200, response.text);
+      assert.equal(response.json.data[0].b64_json, "UE5H");
+      assertRequest("/mai/v1/images/generations", { model: "deployment-mai-image-2.7-flash", prompt: "A poster" });
+    });
 
     const body = {
       model: "public-mai-thinking-1", max_completion_tokens: 128, reasoning_display: "encrypted",
@@ -153,6 +165,12 @@ test("MAI native Image and Thinking wire contracts", async context => {
     upstreamHandler: ({ req, res, body }) => {
       if (!req.url.startsWith("/mai/")) return false;
       if (req.url === "/mai/v1/images/generations") {
+        if (body.model.startsWith("deployment-mai-image-2.7") && Object.hasOwn(body, "response_format")) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: { code: "BadRequest",
+            message: "Model does not support request argument supplied: Invalid parameters: response_format" } }));
+          return true;
+        }
         upstreamPayload = JSON.stringify({ created: 1789110000, data: [{ b64_json: "UE5H", revised_prompt: "A poster" }] });
       } else if (scenario === "http-error") {
         upstreamPayload = JSON.stringify({ error: { type: "SafetyBlockedError", message: "Blocked by upstream" }, provider_field: "preserved" });

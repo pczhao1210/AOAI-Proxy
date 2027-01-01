@@ -1459,7 +1459,13 @@ Foundry Claude 的 cache control 应只保留：
 - 路由到 `/providers/blackforestlabs/v1/{deployment}` 类路径；
 - 删除不支持的 background、input fidelity、moderation、output compression、partial images、response format、stream、style、user 等字段。
 
-### 25.4 数量与尺寸限制
+### 25.4 MAI Image 类上游
+
+代理将 `model` 映射为部署名，把 `size: WIDTHxHEIGHT` 拆为 `width` 和 `height`，再转发到 `/mai/v1/images/generations`。
+
+`MAI-Image-2.7` 和 `MAI-Image-2.7-Flash` 的生成请求不转发 `response_format`，以避免上游返回 `400 Invalid parameters: response_format`。[MAI 生成接口](https://learn.microsoft.com/azure/foundry/foundry-models/how-to/use-foundry-models-mai-image#api-endpoints) 在 `data[].b64_json` 中返回 Base64 编码的 PNG，即使客户端指定 `response_format: "url"` 也不返回图片链接。
+
+### 25.5 数量与尺寸限制
 
 图片策略应在调用前验证：
 
@@ -1470,7 +1476,7 @@ Foundry Claude 的 cache control 应只保留：
 
 不支持的图片字段默认应明确拒绝；只有确认无副作用时才可删除。
 
-### 25.5 当前边界
+### 25.6 当前边界
 
 当前没有公共的 image edit、variation、multipart upload 或图片流式生成协议。不能把文生图 endpoint 的存在扩展解释为完整 OpenAI Images API。
 
