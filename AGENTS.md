@@ -2,7 +2,7 @@
 
 ## Source Of Truth
 
-- [README.md](README.md): local startup, runtime configuration, persistence, configuration history/application, and deployment. [Configuration guide](docs/configuration/feature-flags.zh-CN.md): setting defaults and reload/restart requirements.
+- [README.md](README.md): project overview and document map. Detail lives in [local startup](docs/guides/getting-started.en.md), [runtime configuration](docs/configuration/runtime-settings.en.md), [persistence and configuration history/application](docs/configuration/persistence.en.md), and [deployment](docs/deployment/azure.en.md); user guides have `.en.md`/`.zh-CN.md` pairs that must stay aligned. [Configuration guide](docs/configuration/feature-flags.zh-CN.md): setting defaults and reload/restart requirements.
 - [Protocol support](docs/protocols/protocol-support.md): the 3x3 Chat/Responses/Messages matrix and compatibility boundaries. Treat public JSON, SSE, errors, and model discovery as wire contracts.
 - [Model card guide](pricing/README.md): pricing, capabilities, protocol profiles, and route templates. [Test guide](test/README.md): focused suites, optional database/Caddy gates, and the offline performance baseline.
 - [Claude Code/Codex requirements](docs/development/claude-code-codex-requirements.md): client setup and Harness catalog eligibility. [Docs index](docs/README.md) lists deployment, observability, and development plans.
@@ -105,7 +105,7 @@ Run from the repository root with the Node.js baseline in [.nvmrc](.nvmrc) (`pac
 | `npm run cards:check` / `cards:validate` | Check card formatting / review card metadata diagnostics. |
 | `npm run test:perf:offline` | Offline runtime regression gate against [the baseline](test/runtime-performance-baseline.json); needs a disposable PostgreSQL. |
 
-Follow [local startup](README.md#local-run) for configuration and credentials. `CONFIG_PATH` defaults to `./config/config.json` locally and `/app/data/config.json` in the container.
+Follow [local startup](docs/guides/getting-started.en.md) for configuration and credentials. `CONFIG_PATH` defaults to `./config/config.json` locally and `/app/data/config.json` in the container.
 
 Run the narrowest applicable check first. Select a focused `node --test` suite from [test/README.md](test/README.md), a single named test, or a route ID from [test/lib/route-definitions.js](test/lib/route-definitions.js):
 

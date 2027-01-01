@@ -1,4 +1,4 @@
-Route smoke tests live here.
+Unit and regression tests, admin UI form tests, mock route smoke tests, PostgreSQL/Caddy-gated runtime tests, the offline performance baseline, CLI smoke tests, and real-upstream and latency scripts live here.
 
 Reliability tests cover PostgreSQL pool error handling and server shutdown behavior:
 
