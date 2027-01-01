@@ -190,10 +190,15 @@ Dependency maintenance (2026-12-25):
   such scripts before enabling it. Keep `npm audit --audit-level=moderate` and
   check [upstream multipart advisories](https://github.com/fastify/fastify-multipart/security/advisories)
   separately; registry reports can lag provider releases.
-- `@fastify/static` 10.1.12 accepts `glob` 14 natively; do not reintroduce the
-  global override. Only `@azure/identity` pins `@azure/msal-node` to 7.2.5
-  within its supported `^7.1.0` range. Validate token acquisition and reuse before
-  changing that pin.
+- `@azure/identity` pins `@azure/msal-node` to 7.2.5 within its supported
+  `^7.1.0` range. Validate token acquisition and reuse before changing that pin.
+- `@fastify/static` 10.1.12 and 11.0.0 declare `glob@^14`, which has open
+  advisories ([GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3),
+  [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq)).
+  An override scoped to `@fastify/static` selects `glob@^15.0.14`; the plugin
+  only calls `glob()` for `wildcard: false`, and those options are unchanged in
+  glob 15. Remove the override once a stable `@fastify/static` release depends
+  on a patched `glob`. Do not make it a global override.
 - Keep `react`, `react-dom` and the Recharts peer `react-is` on matching 19.2.x
   patches. Recheck the full [admin runtime suite](test/admin-runtime-stats.test.js)
   before moving to 19.3. Run `npm run build` after browser dependency changes:

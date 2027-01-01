@@ -46,6 +46,9 @@
   "overrides": {
     "@azure/identity": {
       "@azure/msal-node": "7.2.5"
+    },
+    "@fastify/static": {
+      "glob": "^15.0.14"
     }
   },
   "devDependencies": {

@@ -177,8 +177,14 @@ ACI 原生 Azure Files 挂载目前仍依赖 Shared Key。托管身份用于应�
   新增依赖若需要执行安装脚本，须先单独评估。保留 `npm audit --audit-level=moderate` 门槛，
   同时检查 [multipart 上游公告](https://github.com/fastify/fastify-multipart/security/advisories)，
   因为 npm 公告库可能滞后。
-- `@fastify/static` 10.1.12 已原生支持 `glob` 14，不再需要全局覆盖。仅在 `@azure/identity`
-  依赖链内将 `@azure/msal-node` 固定为其声明范围 `^7.1.0` 内的 7.2.5。修改前须验证令牌获取和复用。
+- 在 `@azure/identity` 依赖链内将 `@azure/msal-node` 固定为其声明范围 `^7.1.0` 内的 7.2.5。
+  修改前须验证令牌获取和复用。
+- `@fastify/static` 10.1.12 和 11.0.0 声明 `glob@^14`，该版本存在未修复公告
+  （[GHSA-w4g8-mp59-hhc3](https://github.com/advisories/GHSA-w4g8-mp59-hhc3)、
+  [GHSA-ph72-6qx5-m2gq](https://github.com/advisories/GHSA-ph72-6qx5-m2gq)）。
+  仅在 `@fastify/static` 依赖链内将 `glob` 覆盖为 `^15.0.14`：该插件只在 `wildcard: false`
+  时调用 `glob()`，所用参数在 glob 15 中未变。稳定版 `@fastify/static` 依赖已修复的 `glob`
+  后删除此覆盖，不要改为全局覆盖。
 - 保持 `react`、`react-dom` 和 Recharts 的 peer 依赖 `react-is` 使用相同的 19.2.x 补丁版本。
   升级到 19.3 前须重新运行[完整管理端运行时测试](../test/admin-runtime-stats.test.js)。
   浏览器依赖变化后执行 `npm run build`，因为 Docker 直接复制[管理端构建产物](../public/admin-app/)，不会重新构建。
